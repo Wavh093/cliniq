@@ -19,12 +19,13 @@
  *
  * All routes require a valid staff session (Bearer token).
  */
-const { cors, parseBody, adminClient, PRACTICE_ID, requireAuth } = require('./_lib/supabase');
+const { cors, parseBody, adminClient, PRACTICE_ID, requireStaff } = require('./_lib/supabase');
 
 module.exports = async function handler(req, res) {
   if (cors(req, res)) return;
 
-  const user = await requireAuth(req, res);
+  // Clinical documents and dental charts are PII — staff only.
+  const user = await requireStaff(req, res);
   if (!user) return;
 
   const db = adminClient();
@@ -338,8 +339,8 @@ module.exports = async function handler(req, res) {
     const body = await parseBody(req);
     const { type, appointment_id, patient_id: pid, title, html_content } = body;
 
-    if (!type || !['sick_note', 'referral_letter'].includes(type)) {
-      return res.status(400).json({ error: 'type must be "sick_note" or "referral_letter"' });
+    if (!type || !['sick_note', 'referral_letter', 'prescription'].includes(type)) {
+      return res.status(400).json({ error: 'type must be "sick_note", "referral_letter" or "prescription"' });
     }
     if (!title || typeof title !== 'string' || !title.trim()) {
       return res.status(400).json({ error: 'title is required' });
