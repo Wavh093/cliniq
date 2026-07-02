@@ -56,10 +56,16 @@ today, multi-tenant-ready (`PRACTICE_ID` env scopes every query).
 ```sh
 npm run dev                       # vercel dev (needs Vercel + Supabase env)
 npm run deploy                    # vercel --prod
-node scripts/api-smoke-test.js    # API handler tests vs in-memory Supabase mock
-node scripts/ui-test.mjs          # Playwright suite driving the real admin.html
+node scripts/api-smoke-test.js    # API handler tests vs in-memory Supabase mock (~107 assertions)
+node scripts/claim-scrub-test.js  # unit tests for the claim scrubber (~18 assertions)
+node scripts/ui-test.mjs          # Playwright suite driving the real admin.html (~44 assertions)
 node scripts/dev-stub-server.js   # stub API + static server on :4173 (manual poking)
 ```
+
+Mobile has no bundled toolchain in the sandbox (no `mobile/node_modules`); gate
+mobile edits with a Babel transform-check of the touched `.ts/.tsx` files
+(`@babel/preset-typescript` + `preset-react`) — it catches syntax/JSX errors.
+A real Expo build / device pass is still needed before a mobile release.
 
 UI test prerequisites (not in package.json to keep prod deps lean):
 `npm i --no-save playwright-core chart.js @babel/standalone@7.26.10` and the
@@ -109,11 +115,29 @@ node -e "const m=require('fs').readFileSync('admin.html','utf8').match(/<script 
 
 ## Deploy checklist
 
-1. Apply any new files in `migrations/` via the Supabase SQL editor.
+1. Apply any new files in `migrations/` via the Supabase SQL editor. Latest is
+   **038**. Migrations are manual, so prod can lag the code — features degrade
+   gracefully until their migration runs (e.g. letterhead falls back to a text
+   header; tooth/auth scrub rules just don't fire).
+   - 037 — `practices.letterhead_data` + `patient_documents` `prescription` type.
+   - 038 — `dental_tariff_codes.requires_tooth` / `requires_auth`.
 2. `git push` → Vercel preview; merge to `main` → production.
 3. Env vars (Vercel): `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
    `SUPABASE_SERVICE_ROLE_KEY`, `PRACTICE_ID`, `RESEND_API_KEY`,
    `NOTIFY_SECRET`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`,
-   `GOOGLE_MAPS_API_KEY` (optional).
+   `GOOGLE_MAPS_API_KEY` (optional), `CLAIM_SWITCH` (optional, default
+   `manual` — selects the claim-switch adapter).
 4. Staff accounts must have `staff.user_id` linked to their auth user or
    they'll get 403s from `requireStaff`.
+
+## Workflow notes
+
+- Work on a feature branch, open a PR, merge to `main` after CI (Vercel) is
+  green. Recent work shipped as PRs #4–#7 (audit fixes, admin UX, mobile
+  parity + prescriptions + letterhead, claims scrubbing + statements).
+- A merged PR is finished — never restack new work on its branch. Branch fresh
+  from `main` for follow-ups; if commits stranded on an already-merged branch,
+  rebase them onto the new `main` and open a new PR.
+- The Supabase MCP connector is often unauthenticated in these sessions — live
+  DB access needs it authorized first (claude.ai connector settings). The
+  GitHub MCP connector flaps; retry PR ops when it reconnects.
