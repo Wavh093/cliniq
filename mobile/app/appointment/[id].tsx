@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View, Text, ScrollView, TextInput, TouchableOpacity,
   StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
@@ -30,11 +30,20 @@ const TRANSITIONS: Record<string, string[]> = {
 function calcAge(dob: string | null) {
   if (!dob) return null;
   const birth = new Date(dob);
+  if (isNaN(birth.getTime())) return null;   // malformed date → no age (was "NaN yrs old")
   const now   = new Date();
   let age = now.getFullYear() - birth.getFullYear();
   if (now.getMonth() < birth.getMonth() ||
       (now.getMonth() === birth.getMonth() && now.getDate() < birth.getDate())) age--;
+  if (age < 0 || age > 130) return null;      // future/garbage DOB
   return age;
+}
+
+/** Keep only digits and a single decimal point — amount fields are free text. */
+function sanitizeAmount(raw: string): string {
+  const cleaned = raw.replace(/[^\d.]/g, '');
+  const parts = cleaned.split('.');
+  return parts.length <= 1 ? cleaned : parts[0] + '.' + parts.slice(1).join('');
 }
 
 function fmtDate(d: string) {
@@ -93,32 +102,48 @@ export default function SessionScreen() {
     clinicalNotes !== origClinical.current ||
     internalNotes !== origInternal.current;
 
-  const chartUploadingRef = useRef(false);
+  // Live mirrors of the note fields so the (re)load can tell whether the user
+  // has unsaved edits without being in the effect's dependency list.
+  const clinicalLive = useRef('');
+  const internalLive = useRef('');
+  useEffect(() => { clinicalLive.current = clinicalNotes; }, [clinicalNotes]);
+  useEffect(() => { internalLive.current = internalNotes; }, [internalNotes]);
 
-  useFocusEffect(useCallback(() => {
+  const chartUploadingRef = useRef(false);
+  const firstLoad = useRef(true);
+
+  const load = useCallback((silent: boolean) => {
     if (!id) return;
-    setLoading(true);
+    let alive = true;
+    if (!silent) { setLoading(true); setPrevNote(null); }
     setError(null);
-    setPrevNote(null);
 
     getAppointment(id)
-      .then(async ({ appointment: a }) => {
-        if (!a) {
-          setError('Appointment not found');
-          return;
-        }
+      .then(({ appointment: a }) => {
+        if (!alive) return;
+        if (!a) { setError('Appointment not found'); return; }
         setAppt(a);
-        const cn  = a.clinical_notes  ?? '';
-        const in_ = a.internal_notes  ?? '';
-        setClinicalNotes(cn);
-        setInternalNotes(in_);
-        origClinical.current = cn;
-        origInternal.current = in_;
 
-        // Load previous visit notes async (non-blocking)
+        // Only overwrite the editable fields from the server when the user has
+        // no unsaved edits — a background refresh (returning to this screen)
+        // must never wipe notes being typed.
+        const dirtyNow =
+          clinicalLive.current !== origClinical.current ||
+          internalLive.current !== origInternal.current;
+        if (!dirtyNow) {
+          const cn  = a.clinical_notes ?? '';
+          const in_ = a.internal_notes ?? '';
+          setClinicalNotes(cn);
+          setInternalNotes(in_);
+          origClinical.current = cn;
+          origInternal.current = in_;
+        }
+
+        // Load previous visit notes (non-blocking, non-critical)
         if (a.patients?.id) {
           getPatient(a.patients.id)
             .then(({ patient: p }) => {
+              if (!alive) return;
               const prev = (p.appointments ?? []).find(
                 (x: AppointmentSummary) =>
                   x.id !== a.id &&
@@ -127,12 +152,22 @@ export default function SessionScreen() {
               ) as (AppointmentSummary & { clinical_notes: string }) | undefined;
               if (prev) setPrevNote(prev as AppointmentSummary);
             })
-            .catch(() => {}); // non-critical
+            .catch(() => {});
         }
       })
-      .catch(e => setError(e.message ?? 'Could not load session'))
-      .finally(() => setLoading(false));
-  }, [id]));
+      .catch(e => { if (alive) setError(e.message ?? 'Could not load session'); })
+      .finally(() => { if (alive && !silent) setLoading(false); });
+
+    return () => { alive = false; };
+  }, [id]);
+
+  // First focus does a full load (spinner); later focuses refresh silently so
+  // the screen doesn't blank out every time you return to it.
+  useFocusEffect(useCallback(() => {
+    const cleanup = load(!firstLoad.current);
+    firstLoad.current = false;
+    return cleanup;
+  }, [load]));
 
   // ── Save ──────────────────────────────────────────────────────
 
@@ -245,21 +280,46 @@ export default function SessionScreen() {
 
   const handleSavePayment = useCallback(async () => {
     if (!appt) return;
+
+    // Validate before hitting the server — a blank/zero/garbage amount used to
+    // record a meaningless payment (method with amount = null).
+    let payload: Parameters<typeof savePayment>[1];
+    const nowIso = new Date().toISOString();
+    if (useCoPayment) {
+      const ma = maAmountCharged.trim() ? Number(maAmountCharged) : 0;
+      const pp = patientPortion.trim()  ? Number(patientPortion)  : 0;
+      if (isNaN(ma) || isNaN(pp) || ma < 0 || pp < 0) {
+        Alert.alert('Check the amounts', 'Please enter valid Rand amounts.');
+        return;
+      }
+      if (ma <= 0 && pp <= 0) {
+        Alert.alert('Nothing to record', 'Enter a medical-aid portion, a patient co-pay, or both.');
+        return;
+      }
+      payload = {
+        medical_aid_paid: true,
+        ma_amount_charged: ma > 0 ? ma : undefined,
+        patient_portion:   pp > 0 ? pp : undefined,
+        patient_method:    patientMethod,
+      };
+    } else {
+      const amt = paymentAmount.trim() ? Number(paymentAmount) : NaN;
+      if (isNaN(amt) || amt <= 0) {
+        Alert.alert('Enter an amount', 'Please enter a payment amount greater than R0.');
+        return;
+      }
+      payload = { payment_method: paymentMethod, amount_paid: amt };
+    }
+
     setPaymentSaving(true);
     try {
-      if (useCoPayment) {
-        await savePayment(appt.id, {
-          medical_aid_paid: true,
-          ma_amount_charged: maAmountCharged ? Number(maAmountCharged) : undefined,
-          patient_portion: patientPortion ? Number(patientPortion) : undefined,
-          patient_method: patientMethod,
-        });
-      } else {
-        await savePayment(appt.id, {
-          payment_method: paymentMethod,
-          amount_paid: paymentAmount ? Number(paymentAmount) : undefined,
-        });
-      }
+      await savePayment(appt.id, payload);
+      // Reflect the payment locally so a background refresh doesn't reopen the card.
+      setAppt(prev => prev ? {
+        ...prev,
+        paid_at:         useCoPayment ? prev.paid_at : nowIso,
+        patient_paid_at: useCoPayment && payload.patient_portion ? nowIso : prev.patient_paid_at,
+      } : prev);
       setPaymentSaved(true);
     } catch (e: any) {
       Alert.alert('Could not save payment', e.message ?? 'Please try again.');
@@ -302,6 +362,9 @@ export default function SessionScreen() {
   const time        = appt.appointment_time?.slice(0, 5) ?? '';
   const transitions = TRANSITIONS[appt.status] ?? [];
   const isTerminal  = transitions.length === 0;
+  // Notes stay editable after Completing (documents are written from them) —
+  // only a cancelled / no-show visit locks them. The server allows the edit.
+  const notesLocked = appt.status === 'cancelled' || appt.status === 'no_show';
   const canComplete = transitions.includes('completed');
   const canNoShow   = transitions.includes('no_show');
   const canCancel   = transitions.includes('cancelled');
@@ -416,20 +479,20 @@ export default function SessionScreen() {
           <View style={s.notesCard}>
             <View style={s.notesLabelRow}>
               <Text style={s.notesLabel}>CLINICAL NOTES</Text>
-              {isTerminal && <Text style={s.readonlyHint}>read-only</Text>}
+              {notesLocked && <Text style={s.readonlyHint}>read-only</Text>}
             </View>
             <TextInput
-              style={[s.clinicalInput, isTerminal && s.readonlyInput]}
+              style={[s.clinicalInput, notesLocked && s.readonlyInput]}
               value={clinicalNotes}
               onChangeText={setClinicalNotes}
               multiline
               placeholder={
-                isTerminal
+                notesLocked
                   ? 'No clinical notes recorded.'
                   : 'What was observed, treated, and recommended…'
               }
               placeholderTextColor={C.muted}
-              editable={!isTerminal && !saving}
+              editable={!notesLocked && !saving}
               textAlignVertical="top"
               scrollEnabled={false}
               autoCorrect
@@ -442,17 +505,17 @@ export default function SessionScreen() {
           <View style={s.notesCard}>
             <Text style={s.notesLabel}>INTERNAL NOTES</Text>
             <TextInput
-              style={[s.internalInput, isTerminal && s.readonlyInput]}
+              style={[s.internalInput, notesLocked && s.readonlyInput]}
               value={internalNotes}
               onChangeText={setInternalNotes}
               multiline
               placeholder={
-                isTerminal
+                notesLocked
                   ? 'No internal notes recorded.'
                   : 'Staff-only notes (not visible to patient)…'
               }
               placeholderTextColor={C.muted}
-              editable={!isTerminal && !saving}
+              editable={!notesLocked && !saving}
               textAlignVertical="top"
               scrollEnabled={false}
               autoCapitalize="sentences"
@@ -640,8 +703,8 @@ export default function SessionScreen() {
                   <TextInput
                     style={s.payInput}
                     value={maAmountCharged}
-                    onChangeText={setMaAmountCharged}
-                    keyboardType="numeric"
+                    onChangeText={t => setMaAmountCharged(sanitizeAmount(t))}
+                    keyboardType="decimal-pad"
                     placeholder="R 0"
                     placeholderTextColor={C.muted}
                     accessibilityLabel="Medical aid amount"
@@ -650,8 +713,8 @@ export default function SessionScreen() {
                   <TextInput
                     style={s.payInput}
                     value={patientPortion}
-                    onChangeText={setPatientPortion}
-                    keyboardType="numeric"
+                    onChangeText={t => setPatientPortion(sanitizeAmount(t))}
+                    keyboardType="decimal-pad"
                     placeholder="R 0"
                     placeholderTextColor={C.muted}
                     accessibilityLabel="Patient co-payment amount"
@@ -693,13 +756,12 @@ export default function SessionScreen() {
                   <TextInput
                     style={s.payInput}
                     value={paymentAmount}
-                    onChangeText={setPaymentAmount}
-                    keyboardType="numeric"
+                    onChangeText={t => setPaymentAmount(sanitizeAmount(t))}
+                    keyboardType="decimal-pad"
                     placeholder="R 0"
                     placeholderTextColor={C.muted}
                     accessibilityLabel="Payment amount"
                   />
-                  <Text style={s.payStepHint}>Enter amount in multiples of R100</Text>
                 </View>
               )}
 
