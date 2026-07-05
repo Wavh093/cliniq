@@ -1034,9 +1034,10 @@ function Overview({ onNavigate, unreadMsgs = 0, practiceName = 'Kliniq' }) {
                         </a>
                       )}
                       <button
-                        style={{fontSize:11,fontWeight:600,color:'#7c3aed',
+                        className="btn btn-sm"
+                        style={{fontWeight:600,color:'#7c3aed',
                           background:'rgba(124,58,237,0.07)',border:'1px solid rgba(124,58,237,0.22)',
-                          borderRadius:6,padding:'4px 8px',cursor:'pointer',whiteSpace:'nowrap'}}
+                          whiteSpace:'nowrap'}}
                         onClick={e => { e.stopPropagation(); markFollowedUp(a.id); }}>
                         ✓ Done
                       </button>
@@ -2339,9 +2340,7 @@ function Appointments({ onNavigate, initialPayload }) {
             title="Record a past appointment for an existing patient">
             <span className="material-symbols-outlined" style={{fontSize:14}}>history</span> Historical
           </button>
-          <button
-            onClick={() => setShowTimeBlock(true)}
-            style={{display:'flex',alignItems:'center',gap:6,padding:'9px 16px',borderRadius:10,border:'1px solid #e0ecf0',background:'#f4f9fa',cursor:'pointer',fontSize:13,fontWeight:600,color:'#0f2830'}}>
+          <button className="btn btn-ghost btn-sm" onClick={() => setShowTimeBlock(true)}>
             🚫 Block Time
           </button>
           <button className="btn btn-primary btn-sm" onClick={() => setShowCreate(true)}>
@@ -2969,9 +2968,9 @@ function TimeBlockModal({ onClose, onDone }) {
             <input className="field-input" value={reason} onChange={e=>setReason(e.target.value)} placeholder="e.g. Hospital run, Lunch break" />
           </div>
         </div>
-        <div style={{display:'flex',gap:10,marginTop:20}}>
-          <button onClick={onClose} style={{flex:1,padding:'10px',borderRadius:10,border:'2px solid #e0ecf0',background:'#f4f9fa',cursor:'pointer',fontSize:14,fontWeight:600,color:'#0f2830'}}>Cancel</button>
-          <button onClick={submit} disabled={saving} style={{flex:1,padding:'10px',borderRadius:10,border:'none',background:'#0a4a5c',color:'#fff',cursor:saving?'default':'pointer',fontSize:14,fontWeight:600,opacity:saving?0.7:1}}>
+        <div className="modal-foot">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary btn-sm" onClick={submit} disabled={saving}>
             {saving ? 'Saving…' : 'Block Time'}
           </button>
         </div>
@@ -3373,7 +3372,7 @@ function MainMemberSearch({ picked, onSelect, onClear }) {
             <div style={{fontSize:13,fontWeight:500}}>{picked.first_name} {picked.last_name}</div>
             <div style={{fontSize:11,color:'var(--muted)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{picked.email||picked.phone||'—'}{picked.medical_aid_name?` · ${picked.medical_aid_name}`:''}</div>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" style={{fontSize:11}} onClick={onClear}>Remove</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClear}>Remove</button>
         </div>
       ) : (
         <>
@@ -4091,15 +4090,15 @@ function PatientDrawer({ patient, onClose, onUpdate, onDelete, onNavigate }) {
               : <span />}
             <div style={{display:'flex',gap:6,alignItems:'center'}}>
               <button
+                className="btn btn-ghost btn-sm"
                 title="Statement of account"
-                onClick={() => setShowStatement(true)}
-                style={{padding:'6px 10px',borderRadius:8,border:'1px solid #e0ecf0',background:'#f4f9fa',cursor:'pointer',fontSize:13,display:'flex',alignItems:'center',gap:4}}>
+                onClick={() => setShowStatement(true)}>
                 🧾 Statement
               </button>
               <button
+                className="btn btn-ghost btn-sm"
                 title="Print patient record"
-                onClick={() => printPatientRecord(d || patient)}
-                style={{padding:'6px 10px',borderRadius:8,border:'1px solid #e0ecf0',background:'#f4f9fa',cursor:'pointer',fontSize:13,display:'flex',alignItems:'center',gap:4}}>
+                onClick={() => printPatientRecord(d || patient)}>
                 🖨 Print
               </button>
               <button className="btn btn-ghost btn-sm" style={{fontSize:11,minHeight:44,paddingTop:8,paddingBottom:8}} onClick={onClose} aria-label="Close patient record">✕ Close</button>
@@ -6171,10 +6170,8 @@ function AddPatientModal({ onClose, onDone, initialForm = {}, initialMmPick = nu
                   <span>{idType === 'passport' ? 'Passport number *' : 'SA ID number *'}</span>
                   <div style={{display:'flex',gap:4}}>
                     <button type="button" className={`btn btn-sm ${idType==='sa_id'?'btn-primary':'btn-ghost'}`}
-                      style={{fontSize:10,padding:'2px 8px'}}
                       onClick={() => { setIdType('sa_id'); set({id_number:''}); }}>SA ID</button>
                     <button type="button" className={`btn btn-sm ${idType==='passport'?'btn-primary':'btn-ghost'}`}
-                      style={{fontSize:10,padding:'2px 8px'}}
                       onClick={() => { setIdType('passport'); set({id_number:''}); }}>Passport</button>
                   </div>
                 </label>
@@ -7531,7 +7528,6 @@ function MedAidToggle({ appt, onDone }) {
     <div>
       <button
         className={`btn btn-sm ${err ? 'btn-danger' : appt.medical_aid_paid ? 'btn-primary' : 'btn-ghost'}`}
-        style={{fontSize:11}}
         onClick={toggle}
         disabled={saving}
         title={err || undefined}
@@ -11054,7 +11050,7 @@ function CreateTreatmentPlanModal({ onClose, onDone }) {
           {form.patient_id ? (
             <div style={{display:'flex',alignItems:'center',gap:10,background:'var(--bg-3)',borderRadius:10,padding:'10px 14px'}}>
               <span style={{flex:1,fontSize:13,fontWeight:500,color:'var(--ink)'}}>{form.patient_label}</span>
-              <button type="button" className="btn btn-ghost btn-sm" style={{fontSize:11}} onClick={() => set({patient_id:'',patient_label:''})}>Change</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({patient_id:'',patient_label:''})}>Change</button>
             </div>
           ) : (
             <>
