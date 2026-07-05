@@ -60,12 +60,15 @@ function applyFilters(rows, filters) {
 }
 
 function makeBuilder(table) {
-  const q = { table, op: 'select', payload: null, filters: [], single: null, wantRows: false, head: false };
+  const q = { table, op: 'select', payload: null, filters: [], single: null, wantRows: false, head: false, orders: [], rangeArgs: null, limitN: null };
   const b = {};
   const chainable = ['select', 'eq', 'neq', 'is', 'not', 'or', 'in', 'gt', 'gte', 'lt', 'lte', 'ilike', 'order', 'range', 'limit'];
   for (const m of chainable) {
     b[m] = (...args) => {
       if (m === 'select') { q.wantRows = true; if (args[1]?.head) q.head = true; }
+      else if (m === 'order') { q.orders.push([args[0], args[1]]); }
+      else if (m === 'range') { q.rangeArgs = args; }
+      else if (m === 'limit') { q.limitN = args[0]; }
       else q.filters.push([m, args]);
       if (m === 'or') state.orCalls.push(String(args[0]));
       return b;
@@ -103,11 +106,33 @@ function makeBuilder(table) {
     }
     // select
     const matched = applyFilters(rows, q.filters);
+    // Apply multi-key sorting (in order of .order() calls)
+    let sorted = matched;
+    if (q.orders.length > 0) {
+      sorted = [...matched].sort((a, b) => {
+        for (const [col, opts] of q.orders) {
+          const aVal = String(a[col] ?? '');
+          const bVal = String(b[col] ?? '');
+          const cmp = aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
+          if (cmp !== 0) {
+            return opts?.ascending !== false ? cmp : -cmp;
+          }
+        }
+        return 0;
+      });
+    }
+    // Apply range or limit
+    if (q.rangeArgs) {
+      const [from, to] = q.rangeArgs;
+      sorted = sorted.slice(from, to + 1);
+    } else if (q.limitN) {
+      sorted = sorted.slice(0, q.limitN);
+    }
     if (q.single === 'single') {
       return matched.length ? { data: matched[0], error: null } : { data: null, error: { message: '0 rows' } };
     }
     if (q.single === 'maybe') return { data: matched[0] ?? null, error: null };
-    return { data: q.head ? null : matched, error: null, count: matched.length };
+    return { data: q.head ? null : sorted, error: null, count: matched.length };
   }
 }
 
@@ -645,6 +670,71 @@ async function run() {
     const noId = makeRes();
     await revenue(makeReq({ method: 'GET', token: 'staff-token', query: { resource: 'statement' } }), noId);
     check('statement without patient_id → 400', noId.statusCode === 400, { got: noId.statusCode });
+  }
+
+  // ── Appointments: no_show ordering (recent-first for unscoped queries) ──
+  console.log('\nAppointments: no_show feed ordering');
+  resetState();
+  {
+    const nowMs = Date.now() + 2 * 3600 * 1000;
+    const daysAgo = n => new Date(nowMs - n * 86400000).toISOString().slice(0, 10);
+    // Seed 60 no_show appointments: 55 old (2024-01-01 to 2024-06-30) and 5 recent (last 48 hours)
+    const appts = [];
+    const recentIds = [];
+    // Old appointments (55 total)
+    let id_seq = 1;
+    for (let d = 1; d <= 181; d += 4) { // spread across ~180 days, step by 4 to get ~45 appointments
+      if (appts.length >= 55) break;
+      const date = new Date(2024, 0, d).toISOString().slice(0, 10);
+      appts.push({
+        id: `ap-old-${id_seq++}`,
+        practice_id: PRACTICE_ID,
+        status: 'no_show',
+        appointment_date: date,
+        appointment_time: '09:00:00',
+        deleted_at: null,
+      });
+    }
+    // Recent appointments (5 total, within last 48 hours)
+    for (let i = 0; i < 5; i++) {
+      const date = daysAgo(i < 3 ? 0 : 1);  // 3 today, 2 yesterday
+      const id = `ap-recent-${i}`;
+      recentIds.push(id);
+      appts.push({
+        id,
+        practice_id: PRACTICE_ID,
+        status: 'no_show',
+        appointment_date: date,
+        appointment_time: `${9 + i}:00:00`,  // different times to test secondary sort
+        deleted_at: null,
+      });
+    }
+    state.tables.appointments = appts;
+
+    // Test: unscoped no_show query should return 50 rows with most recent first
+    const res = makeRes();
+    await appointments(makeReq({ method: 'GET', token: 'staff-token', query: { status: 'no_show', limit: '50' } }), res);
+    check('unscoped no_show GET → 200', res.statusCode === 200, { got: res.statusCode });
+    check('unscoped no_show returns 50 rows', res.body.appointments?.length === 50, { got: res.body.appointments?.length });
+    const returnedIds = new Set(res.body.appointments.map(a => a.id));
+    check('all 5 recent no_show ids in first 50', recentIds.every(id => returnedIds.has(id)), { recentFound: recentIds.filter(id => returnedIds.has(id)) });
+    const firstRow = res.body.appointments?.[0];
+    const lastSeededDate = daysAgo(1);  // yesterday; today would be daysAgo(0)
+    check('first row has recent appointment_date (most recent first)', firstRow?.appointment_date >= daysAgo(1) || firstRow?.appointment_date === daysAgo(0), { firstDate: firstRow?.appointment_date });
+
+    // Regression guard: date-scoped query should maintain ascending order
+    const dateTestDate = '2024-01-05';
+    state.tables.appointments.push(
+      { id: 'ap-date-1', practice_id: PRACTICE_ID, status: 'no_show', appointment_date: dateTestDate, appointment_time: '11:00:00', deleted_at: null },
+      { id: 'ap-date-2', practice_id: PRACTICE_ID, status: 'no_show', appointment_date: dateTestDate, appointment_time: '09:00:00', deleted_at: null },
+      { id: 'ap-date-3', practice_id: PRACTICE_ID, status: 'no_show', appointment_date: dateTestDate, appointment_time: '10:00:00', deleted_at: null },
+    );
+    const dateRes = makeRes();
+    await appointments(makeReq({ method: 'GET', token: 'staff-token', query: { status: 'no_show', date: dateTestDate } }), dateRes);
+    check('date-scoped no_show GET → 200', dateRes.statusCode === 200, { got: dateRes.statusCode });
+    const times = dateRes.body.appointments?.map(a => a.appointment_time);
+    const isAscending = times && times.every((t, i, arr) => i === 0 || t >= arr[i-1]);
+    check('date-scoped query returns rows in ascending time order', isAscending, { times });
   }
 
   // ── Summary ──

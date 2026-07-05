@@ -1003,13 +1003,16 @@ module.exports = async function handler(req, res) {
 
     // Default sort: upcoming first (asc), then past (desc) is complex — use
     // date asc so today's appointments appear first, future dates below.
+    // Exception: unscoped no_show queries (Overview follow-up feed) need most-recent-first,
+    // otherwise page 1 fills with ancient no-shows and recent ones are crowded out.
+    const recentFirst = status === 'no_show' && !date && !patient_id && !(month && /^\d{4}-\d{2}$/.test(month));
     let q = db
       .from('appointments')
       .select(SELECT, { count: 'exact' })
       .eq('practice_id', PRACTICE_ID)
       .is('deleted_at', null)
-      .order('appointment_date', { ascending: true })
-      .order('appointment_time', { ascending: true });
+      .order('appointment_date', { ascending: !recentFirst })
+      .order('appointment_time', { ascending: !recentFirst });
 
     if (date) {
       q = q.eq('appointment_date', date);

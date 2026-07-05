@@ -641,7 +641,7 @@ export default function SessionScreen() {
                     style={s.payInput}
                     value={maAmountCharged}
                     onChangeText={setMaAmountCharged}
-                    keyboardType="numeric"
+                    keyboardType="decimal-pad"
                     placeholder="R 0"
                     placeholderTextColor={C.muted}
                     accessibilityLabel="Medical aid amount"
@@ -651,7 +651,7 @@ export default function SessionScreen() {
                     style={s.payInput}
                     value={patientPortion}
                     onChangeText={setPatientPortion}
-                    keyboardType="numeric"
+                    keyboardType="decimal-pad"
                     placeholder="R 0"
                     placeholderTextColor={C.muted}
                     accessibilityLabel="Patient co-payment amount"
@@ -694,12 +694,12 @@ export default function SessionScreen() {
                     style={s.payInput}
                     value={paymentAmount}
                     onChangeText={setPaymentAmount}
-                    keyboardType="numeric"
+                    keyboardType="decimal-pad"
                     placeholder="R 0"
                     placeholderTextColor={C.muted}
                     accessibilityLabel="Payment amount"
                   />
-                  <Text style={s.payStepHint}>Enter amount in multiples of R100</Text>
+                  <Text style={s.payStepHint}>Enter the amount in Rand, e.g. 150.50</Text>
                 </View>
               )}
 

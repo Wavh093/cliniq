@@ -401,9 +401,9 @@ function PaymentModal({ session, onClose, onSaved }: {
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <ScrollView contentContainerStyle={s.modalScroll} keyboardShouldPersistTaps="handled">
             <Text style={s.fieldLabel}>AMOUNT CHARGED (R)</Text>
-            <TextInput style={s.input} value={charged} onChangeText={setCharged} keyboardType="numeric" placeholder="0" placeholderTextColor={C.muted} />
+            <TextInput style={s.input} value={charged} onChangeText={setCharged} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={C.muted} />
             <Text style={[s.fieldLabel, { marginTop: 16 }]}>AMOUNT PAID (R)</Text>
-            <TextInput style={s.input} value={paid} onChangeText={setPaid} keyboardType="numeric" placeholder="0" placeholderTextColor={C.muted} />
+            <TextInput style={s.input} value={paid} onChangeText={setPaid} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={C.muted} />
             <Text style={[s.fieldLabel, { marginTop: 16 }]}>PAYMENT METHOD</Text>
             <View style={s.methodRow}>
               {(['cash', 'card', 'eft', 'medical_aid'] as const).map(m => (

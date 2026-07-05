@@ -7606,11 +7606,11 @@ function PaymentModal({ appt, onClose, onDone }) {
             <div style={{display:'flex',flexDirection:'column',gap:14,marginBottom:12}}>
               <div className="field">
                 <label>Medical aid portion (R)</label>
-                <input type="number" min="0" step="100" value={form.ma_amount_charged} onChange={e=>set({ma_amount_charged:e.target.value})} placeholder="0" />
+                <input type="number" min="0" step="0.01" value={form.ma_amount_charged} onChange={e=>set({ma_amount_charged:e.target.value})} placeholder="0" />
               </div>
               <div className="field">
                 <label>Patient co-pay (R){appt.price_from ? ` · service price ${fmtMoney(appt.price_from)}` : ''}</label>
-                <input type="number" min="0" step="100" value={form.patient_portion} onChange={e=>set({patient_portion:e.target.value})} placeholder="0" />
+                <input type="number" min="0" step="0.01" value={form.patient_portion} onChange={e=>set({patient_portion:e.target.value})} placeholder="0" />
               </div>
               <div className="field">
                 <label>Co-pay method</label>
@@ -7635,7 +7635,7 @@ function PaymentModal({ appt, onClose, onDone }) {
               </div>
               <div className="field">
                 <label>Amount received (R){appt.price_from ? ` · estimated ${fmtMoney(appt.price_from)}` : ''}</label>
-                <input type="number" min="0" step="100" value={form.amount_paid} onChange={e=>set({amount_paid:e.target.value})} placeholder={appt.price_from ? String(appt.price_from) : '0'} />
+                <input type="number" min="0" step="0.01" value={form.amount_paid} onChange={e=>set({amount_paid:e.target.value})} placeholder={appt.price_from ? String(appt.price_from) : '0'} />
               </div>
             </div>
           )}
@@ -7866,12 +7866,12 @@ function ServicesPage() {
             <div className="form-cols" style={{gap:14,marginBottom:14}}>
               <div className="field">
                 <label>Price from (R)</label>
-                <input type="number" min="0" value={form.price_from}
+                <input type="number" min="0" step="0.01" value={form.price_from}
                   onChange={e=>setForm(f=>({...f,price_from:e.target.value}))} placeholder="500" />
               </div>
               <div className="field">
                 <label>Price to (R)</label>
-                <input type="number" min="0" value={form.price_to}
+                <input type="number" min="0" step="0.01" value={form.price_to}
                   onChange={e=>setForm(f=>({...f,price_to:e.target.value}))} placeholder="800" />
               </div>
             </div>
@@ -8610,7 +8610,7 @@ function PreAuthModal({ preAuth, patient: initPatient, onClose, onSaved }) {
               </select>
             </div>
             <div className="field"><label>Auth Number</label><input value={form.auth_number} onChange={sf('auth_number')} placeholder="Granted auth number" /></div>
-            <div className="field"><label>Authorised Amount (R)</label><input type="number" value={form.authorised_amount} onChange={sf('authorised_amount')} placeholder="0.00" /></div>
+            <div className="field"><label>Authorised Amount (R)</label><input type="number" step="0.01" min="0" value={form.authorised_amount} onChange={sf('authorised_amount')} placeholder="0.00" /></div>
             <div className="field"><label>Valid From</label><input type="date" value={form.valid_from} onChange={sf('valid_from')} /></div>
             <div className="field"><label>Valid Until</label><input type="date" value={form.valid_until} onChange={sf('valid_until')} /></div>
           </>}
@@ -10281,12 +10281,12 @@ function SessionPaymentModal({ session, onClose, onSaved }) {
         <div className="form-cols" style={{gap:14,marginBottom:14}}>
           <div className="field">
             <label>Amount charged (R)</label>
-            <input type="number" min="0" step="100" placeholder="0"
+            <input type="number" min="0" step="0.01" placeholder="0"
               value={form.amount_charged} onChange={e => set({amount_charged: e.target.value})} />
           </div>
           <div className="field">
             <label>Amount paid (R)</label>
-            <input type="number" min="0" step="100" placeholder="0"
+            <input type="number" min="0" step="0.01" placeholder="0"
               value={form.amount_paid} onChange={e => set({amount_paid: e.target.value})} />
           </div>
         </div>
@@ -11555,7 +11555,12 @@ function Shell({ session, supabase, onLogout }) {
           </button>
           <span className="topbar-title">{PAGE_TITLES[page]}</span>
           <div className="topbar-right" style={{display:'flex',alignItems:'center',gap:14}}>
-            <span style={{color:'rgba(255,255,255,0.75)',fontSize:13,fontWeight:500,letterSpacing:'0.04em'}}>{doctorName || practiceName}</span>
+            <div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',lineHeight:1.25}}>
+              <span style={{color:'rgba(255,255,255,0.92)',fontSize:13,fontWeight:600,letterSpacing:'0.02em'}}>{practiceName}</span>
+              {doctorName && (
+                <span style={{color:'rgba(255,255,255,0.6)',fontSize:11,fontWeight:500,letterSpacing:'0.02em'}}>{doctorName}</span>
+              )}
+            </div>
             <div style={{position:'relative'}}>
               <button onClick={(e)=>{e.stopPropagation();setProfileOpen(o=>!o);}} style={{background:'rgba(255,255,255,0.15)',border:'none',borderRadius:'50%',width:34,height:34,display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer',color:'#fff',fontSize:14,fontWeight:700,transition:'background .15s'}}
                 onMouseEnter={e=>e.currentTarget.style.background='rgba(255,255,255,0.25)'}
