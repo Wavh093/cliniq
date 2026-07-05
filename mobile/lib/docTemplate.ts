@@ -14,7 +14,7 @@ export interface LetterheadParams {
 export function letterheadHeader(p: LetterheadParams): string {
   if (p.letterhead && p.letterhead.startsWith('data:')) {
     return `<div class="lhimg">
-      <img src="${p.letterhead}" alt="letterhead" style="width:100%;max-height:150px;object-fit:contain;display:block;">
+      <img src="${p.letterhead}" alt="letterhead" style="width:100%;height:auto;max-height:200px;object-fit:contain;display:block;">
       <div class="lhdate">${p.dateText}</div>
     </div>`;
   }

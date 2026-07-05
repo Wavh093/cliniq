@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, Modal, ScrollView, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, Image, Share,
+  StyleSheet, ActivityIndicator, Alert, Image, Share, KeyboardAvoidingView,
+  Platform, InputAccessoryView, Keyboard,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,7 +13,13 @@ import { getPractice, saveDocument, getMySignature, API_BASE, type PracticeConfi
 import { letterheadHeader, LETTERHEAD_CSS } from '../lib/docTemplate';
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-function todayIso(): string { return new Date().toISOString().slice(0, 10); }
+function todayIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 function displayDate(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);
   const MONTHS = ['January','February','March','April','May','June',
@@ -154,6 +161,7 @@ interface Props {
 }
 
 const BLANK_ITEM: RxItem = { drug: '', strength: '', dose: '', freq: '', duration: '', qty: '' };
+const ACCESSORY_ID = 'prescription-accessory';
 
 export default function PrescriptionModal({ visible, onClose, appointment }: Props) {
   const insets = useSafeAreaInsets();
@@ -253,11 +261,15 @@ export default function PrescriptionModal({ visible, onClose, appointment }: Pro
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView
-          contentContainerStyle={[s.scroll, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
+          <ScrollView
+            contentContainerStyle={[s.scroll, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
           {patient && (
             <View style={s.patientCard}>
               <Text style={s.cardLabel}>PATIENT</Text>
@@ -313,7 +325,7 @@ export default function PrescriptionModal({ visible, onClose, appointment }: Pro
             <Text style={s.fieldLabel}>ADDITIONAL INSTRUCTIONS</Text>
             <TextInput style={s.textArea} value={notes} onChangeText={setNotes} multiline
               placeholder="e.g. Take with food. Complete the full course." placeholderTextColor={C.muted}
-              textAlignVertical="top" scrollEnabled={false} />
+              textAlignVertical="top" scrollEnabled={false} inputAccessoryViewID={ACCESSORY_ID} />
           </View>
 
           {/* Clinician */}
@@ -362,7 +374,18 @@ export default function PrescriptionModal({ visible, onClose, appointment }: Pro
               <Text style={s.webLinkText}>Share print link with admin</Text>
             </TouchableOpacity>
           )}
-        </ScrollView>
+          </ScrollView>
+        </KeyboardAvoidingView>
+
+        {Platform.OS === 'ios' && (
+          <InputAccessoryView nativeID={ACCESSORY_ID}>
+            <View style={{ backgroundColor: '#f1f3f5', paddingHorizontal: 16, paddingVertical: 8, alignItems: 'flex-end' }}>
+              <TouchableOpacity onPress={() => Keyboard.dismiss()}>
+                <Text style={{ fontSize: 16, fontWeight: '600', color: C.sage }}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          </InputAccessoryView>
+        )}
       </SafeAreaView>
     </Modal>
   );

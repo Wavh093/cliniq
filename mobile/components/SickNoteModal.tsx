@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, Modal, ScrollView, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, Image, Share,
+  StyleSheet, ActivityIndicator, Alert, Image, Share, KeyboardAvoidingView,
+  Platform, InputAccessoryView, Keyboard,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,13 +16,18 @@ import { letterheadHeader, LETTERHEAD_CSS } from '../lib/docTemplate';
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 function addDays(iso: string, n: number): string {
-  const d = new Date(iso + 'T00:00:00');
-  d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + n);
+  return dt.toISOString().slice(0, 10);
 }
 
 function displayDate(iso: string): string {
@@ -151,6 +157,8 @@ interface Props {
 }
 
 type CalendarFor = 'from' | 'to' | null;
+
+const ACCESSORY_ID = 'sicknote-accessory';
 
 // ── Component ────────────────────────────────────────────────────────────────
 
@@ -311,11 +319,15 @@ export default function SickNoteModal({ visible, onClose, appointment }: Props) 
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView
-          contentContainerStyle={[s.scroll, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
+          <ScrollView
+            contentContainerStyle={[s.scroll, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
           {/* Patient info */}
           {patient && (
             <View style={s.patientCard}>
@@ -382,6 +394,7 @@ export default function SickNoteModal({ visible, onClose, appointment }: Props) 
               scrollEnabled={false}
               autoCapitalize="sentences"
               autoCorrect
+              inputAccessoryViewID={ACCESSORY_ID}
             />
           </View>
 
@@ -453,7 +466,18 @@ export default function SickNoteModal({ visible, onClose, appointment }: Props) 
               <Text style={s.webLinkText}>Share print link with admin</Text>
             </TouchableOpacity>
           )}
-        </ScrollView>
+          </ScrollView>
+        </KeyboardAvoidingView>
+
+        {Platform.OS === 'ios' && (
+          <InputAccessoryView nativeID={ACCESSORY_ID}>
+            <View style={{ backgroundColor: '#f1f3f5', paddingHorizontal: 16, paddingVertical: 8, alignItems: 'flex-end' }}>
+              <TouchableOpacity onPress={() => Keyboard.dismiss()}>
+                <Text style={{ fontSize: 16, fontWeight: '600', color: C.sage }}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          </InputAccessoryView>
+        )}
       </SafeAreaView>
     </Modal>
   );
