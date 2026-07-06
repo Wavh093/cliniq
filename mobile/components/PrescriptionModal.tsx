@@ -10,7 +10,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { C } from '../constants/theme';
 import type { Appointment } from '../lib/api';
 import { getPractice, saveDocument, getMySignature, API_BASE, type PracticeConfig } from '../lib/api';
-import { letterheadHeader, LETTERHEAD_CSS } from '../lib/docTemplate';
+import { letterheadHeader, LETTERHEAD_CSS, genRefSuffix } from '../lib/docTemplate';
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 function todayIso(): string {
@@ -62,11 +62,10 @@ function buildHtml(p: {
   letterhead: string | null;
 }): string {
   const today = displayDate(todayIso());
-  const idLine  = p.idNumber    ? `<div class="sub">ID Number: ${esc(p.idNumber)}</div>` : '';
-  const dobLine = p.dateOfBirth ? `<div class="sub">Date of Birth: ${displayDate(p.dateOfBirth)}</div>` : '';
+  const refNum = `RX-${todayIso().replace(/-/g, '')}-${genRefSuffix()}`;
   const allergyLine = p.allergies.length
-    ? `<div class="allergy">⚠ Allergies: ${p.allergies.map(esc).join(', ')}</div>`
-    : `<div class="allergy noallergy">No known allergies recorded</div>`;
+    ? `<div class="allergy warn">Allergies: ${p.allergies.map(esc).join(', ')}</div>`
+    : `<div class="allergy safe">No known allergies recorded</div>`;
 
   const rows = p.items.map((it, i) => `
     <div class="rx">
@@ -78,15 +77,15 @@ function buildHtml(p: {
           it.freq ? esc(it.freq) : '',
           it.duration ? `for ${esc(it.duration)}` : '',
         ].filter(Boolean).join(' · ') || 'As directed'}</div>
-        ${it.qty ? `<div class="rxqty">Quantity to dispense: ${esc(it.qty)}</div>` : ''}
+        ${it.qty ? `<div class="rxqty">Quantity: ${esc(it.qty)}</div>` : ''}
       </div>
     </div>`).join('');
 
   const sig = p.signatureSvg
     ? p.signatureSvg.startsWith('data:')
-      ? `<img src="${p.signatureSvg}" style="height:64px;max-width:220px;display:block;margin:6px 0 2px;object-fit:contain;">`
-      : `<div style="margin:6px 0 2px;">${p.signatureSvg}</div>`
-    : `<div style="border-top:1.5px solid #bbb;width:220px;margin:24px 0 6px;"></div>`;
+      ? `<img src="${p.signatureSvg}" style="height:60px;max-width:220px;display:block;margin:12px 0 0;object-fit:contain;">`
+      : `<div style="margin:12px 0 0;">${p.signatureSvg}</div>`
+    : '';
 
   return `<!DOCTYPE html>
 <html>
@@ -95,54 +94,61 @@ function buildHtml(p: {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   *{box-sizing:border-box;}
-  body{font-family:'Helvetica Neue',Arial,sans-serif;margin:0;padding:0;color:#1a2531;background:#fff;}
-  .page{max-width:680px;margin:0 auto;padding:44px 52px;}
-  .lh{display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:18px;border-bottom:3px solid #0a4a5c;margin-bottom:28px;}
-  .pn{font-size:22px;font-weight:800;color:#0a4a5c;letter-spacing:-0.3px;}
-  .ps{font-size:12px;color:#6b7280;margin-top:2px;}
-  .dd{font-size:13px;color:#6b7280;text-align:right;line-height:1.5;}
-  h2{color:#0a4a5c;font-size:16px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;border-bottom:1px solid #e5e7eb;padding-bottom:10px;margin:0 0 22px;}
-  .rxsymbol{font-size:34px;font-weight:800;color:#0a4a5c;font-family:Georgia,serif;line-height:1;margin-bottom:14px;}
-  .pb{background:#eef6fb;border-left:4px solid #0a4a5c;padding:14px 18px;border-radius:0 8px 8px 0;margin-bottom:14px;}
-  .pname{font-size:18px;font-weight:700;color:#0a4a5c;}
-  .sub{font-size:13px;color:#4b5563;margin-top:3px;}
-  .allergy{font-size:13px;font-weight:600;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:9px 14px;margin-bottom:22px;}
-  .noallergy{color:#6b7280;background:#f8fafc;border-color:#e5e7eb;font-weight:500;}
+  body{font-family:-apple-system,'Segoe UI','Helvetica Neue',sans-serif;margin:0;padding:0;color:#1a2531;background:#f5f5f5;}
+  .page{max-width:680px;margin:20px auto;padding:52px 48px;box-shadow:0 1px 3px rgba(0,0,0,0.08);}
+  .pb{background:#f0f8fc;border-left:5px solid #0a4a5c;padding:16px 18px;border-radius:0 4px 4px 0;margin-bottom:20px;}
+  .pname{font-size:17px;font-weight:700;color:#0a4a5c;}
+  .sub{font-size:13px;color:#5a6370;margin-top:4px;}
+  .allergy{font-size:13px;padding:11px 14px;border-radius:6px;margin-bottom:20px;font-weight:600;}
+  .allergy.warn{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;}
+  .allergy.safe{color:#6b7280;background:#f3f4f6;border:1px solid #e5e7eb;}
+  .rxheader{display:flex;align-items:center;gap:12px;margin-bottom:20px;}
+  .rxsymbol{font-size:40px;font-weight:800;color:#0a4a5c;font-family:Georgia,'Times New Roman',serif;line-height:1;}
+  .rxlabel{font-size:10px;text-transform:uppercase;font-weight:700;color:#6b7280;letter-spacing:0.7px;}
   .rx{display:flex;gap:14px;padding:14px 0;border-bottom:1px solid #eef1f4;}
-  .rxn{width:26px;height:26px;border-radius:50%;background:#0a4a5c;color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+  .rx:last-of-type{border-bottom:none;padding-bottom:0;}
+  .rxn{width:28px;height:28px;border-radius:50%;background:#0a4a5c;color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
   .rxbody{flex:1;}
-  .rxdrug{font-size:16px;font-weight:700;color:#0a4a5c;}
-  .rxstr{font-weight:500;color:#4b5563;font-size:14px;}
-  .rxdir{font-size:14px;color:#374151;margin-top:3px;}
-  .rxqty{font-size:12px;color:#6b7280;margin-top:3px;}
-  .notes{background:#fff;border:1px solid #e0e3e8;border-radius:8px;padding:14px 18px;margin:22px 0;}
-  .nl{font-size:11px;text-transform:uppercase;font-weight:700;color:#6b7280;letter-spacing:0.5px;margin-bottom:6px;}
-  .nt{font-size:14px;color:#374151;line-height:1.65;white-space:pre-wrap;}
-  .ss{margin-top:26px;}
-  .sl{font-size:11px;text-transform:uppercase;font-weight:700;color:#6b7280;letter-spacing:0.5px;margin-bottom:2px;}
-  .ft{margin-top:40px;padding-top:14px;border-top:1px solid #e5e7eb;font-size:11px;color:#9ca3af;text-align:center;line-height:1.6;}
+  .rxdrug{font-size:15px;font-weight:700;color:#0a4a5c;}
+  .rxstr{font-weight:500;color:#5a6370;font-size:13px;}
+  .rxdir{font-size:13px;color:#374151;margin-top:3px;line-height:1.5;}
+  .rxqty{font-size:12px;color:#6b7280;margin-top:4px;}
+  .notes{background:#fff;border:1px solid #e5e7eb;border-radius:6px;padding:16px 18px;margin:24px 0;}
+  .nl{font-size:10px;text-transform:uppercase;font-weight:700;color:#6b7280;letter-spacing:0.7px;margin-bottom:8px;}
+  .nt{font-size:13px;color:#374151;line-height:1.7;white-space:pre-wrap;}
+  .ss{margin-top:32px;padding-top:20px;border-top:1px solid #e5e7eb;}
+  .sl{font-size:10px;text-transform:uppercase;font-weight:700;color:#6b7280;letter-spacing:0.7px;margin-bottom:14px;display:block;}
+  .cn{font-size:14px;font-weight:700;color:#0a4a5c;margin:0;}
+  .cp{font-size:11px;color:#6b7280;margin:3px 0 0;}
+  .ft{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;font-size:10px;color:#9ca3af;text-align:center;line-height:1.7;letter-spacing:0.3px;}
   ${LETTERHEAD_CSS}
 </style>
 </head>
 <body>
 <div class="page">
   ${letterheadHeader({ letterhead: p.letterhead, practiceName: p.practiceName, practiceNumber: p.practiceNumber, dateText: today })}
-  <h2>Prescription</h2>
+  <div class="doctitle">Prescription</div>
+  <div class="docref">Ref: ${refNum}</div>
   <div class="pb">
     <div class="pname">${esc(p.patientName)}</div>
-    ${idLine}${dobLine}
+    ${p.dateOfBirth ? `<div class="sub">Date of Birth: ${displayDate(p.dateOfBirth)}</div>` : ''}
+    ${p.idNumber ? `<div class="sub">ID Number: ${esc(p.idNumber)}</div>` : ''}
   </div>
   ${allergyLine}
-  <div class="rxsymbol">&#8478;</div>
+  <div class="rxheader">
+    <div class="rxsymbol">℞</div>
+    <span class="rxlabel">Medications</span>
+  </div>
   ${rows || '<div class="rxdir">No medications listed.</div>'}
-  ${p.notes ? `<div class="notes"><div class="nl">Additional instructions</div><div class="nt">${esc(p.notes)}</div></div>` : ''}
+  ${p.notes ? `<div class="notes"><div class="nl">Additional Instructions</div><div class="nt">${esc(p.notes)}</div></div>` : ''}
   <div class="ss">
-    <div class="sl">Prescribing Clinician</div>
-    ${sig}
-    <p style="margin:4px 0;font-size:13px"><strong>${esc(p.clinicianName) || '___________________________'}</strong></p>
-    ${p.doctorQualification ? `<p style="margin:2px 0;font-size:12px;color:#666">${esc(p.doctorQualification)}</p>` : ''}
-    ${p.hpcsaNumber ? `<p style="margin:2px 0;font-size:12px;color:#666">HPCSA No: ${esc(p.hpcsaNumber)}</p>` : ''}
-    ${p.practiceNumber ? `<p style="margin:2px 0;font-size:12px;color:#666">Practice No: ${esc(p.practiceNumber)}</p>` : ''}
+    <span class="sl">Prescribing Clinician</span>
+    ${p.signatureSvg ? sig : ''}
+    <div class="sig-line"></div>
+    <p class="cn">${esc(p.clinicianName) || '___________________________'}</p>
+    ${p.doctorQualification ? `<p class="cp">${esc(p.doctorQualification)}</p>` : ''}
+    ${p.hpcsaNumber ? `<p class="cp">HPCSA No: ${esc(p.hpcsaNumber)}</p>` : ''}
+    ${p.practiceNumber ? `<p class="cp">Practice No: ${esc(p.practiceNumber)}</p>` : ''}
   </div>
   <div class="ft">
     This prescription was issued by ${esc(p.practiceName)}.<br>

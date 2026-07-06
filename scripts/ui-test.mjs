@@ -103,6 +103,40 @@ async function main() {
   const waHref = await page.locator('a[href*="wa.me"]').first().getAttribute('href');
   check('drawer WhatsApp link uses 27… not 0…', /wa\.me\/27\d/.test(waHref || ''), { waHref });
 
+  // Z-index regression test: Statement modal must stack ABOVE the drawer (z-index 10000 > 9999)
+  // Scroll drawer to ensure Statement button is visible
+  await page.locator('.pt-drawer').evaluate(el => el.scrollTo(0, 0));
+  await page.waitForTimeout(200);
+  const stmtBtn = page.locator('button').filter({ hasText: 'Statement' }).first();
+  await stmtBtn.scrollIntoViewIfNeeded();
+  await stmtBtn.click();
+  await page.getByText('Statement of account').waitFor({ timeout: 10000 });
+  await page.waitForTimeout(400); // ensure render complete
+  const zIndexResult = await page.evaluate(() => {
+    const overlays = document.querySelectorAll('.overlay');
+    if (overlays.length === 0) return { error: 'no overlay found' };
+    const overlay = overlays[overlays.length - 1]; // last overlay should be the statement modal
+    const overlayZ = parseInt(window.getComputedStyle(overlay).zIndex);
+    const drawer = document.querySelector('.pt-drawer');
+    const drawerZ = drawer ? parseInt(window.getComputedStyle(drawer).zIndex) : null;
+    return { overlayZ, drawerZ, allOverlaysCount: overlays.length };
+  });
+  check('statement modal overlay z-index is higher than drawer', zIndexResult.overlayZ > zIndexResult.drawerZ, zIndexResult);
+  // Verify the modal is actually above by checking what element is at the modal's center
+  const modalCenterElement = await page.evaluate(() => {
+    const overlays = document.querySelectorAll('.overlay');
+    const modal = overlays[overlays.length - 1];
+    if (!modal) return null;
+    const rect = modal.getBoundingClientRect();
+    return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2).className || 'unknown';
+  });
+  check('statement modal receives clicks (element stacking correct)', modalCenterElement !== null && !modalCenterElement.includes('pt-drawer'), { modalCenterElement });
+  // Statement modal has two "Close"-labelled buttons (header ✕ and footer Close) and the
+  // drawer behind it has its own "Close patient record" button — scope to the topmost
+  // overlay and take the first match to avoid a strict-mode ambiguity.
+  await page.locator('.overlay').last().getByRole('button', { name: 'Close' }).first().click();
+  await page.waitForTimeout(300);
+
   // Escape closes the drawer (nothing being edited)
   await page.keyboard.press('Escape');
   await page.getByText('Personal information').waitFor({ state: 'detached', timeout: 5000 });

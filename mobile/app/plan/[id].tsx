@@ -110,17 +110,41 @@ export default function PlanDetailScreen() {
     }
   };
 
+  const buildReminderMessage = (p: FullPlan): string => {
+    const due = p.next_session_due ? formatDate(p.next_session_due) : 'soon';
+    return `Hi ${p.patients?.first_name}, this is your dental practice. Your next session for "${p.title}" is due on ${due}. Please call us to confirm your appointment. Thank you!`;
+  };
+
   const notifyPatient = async () => {
     if (!plan?.patients) return;
     const wa = waNumber(plan.patients.phone);
     if (!wa) { Alert.alert('No phone number', 'This patient has no phone number on record.'); return; }
-    const due = plan.next_session_due ? formatDate(plan.next_session_due) : 'soon';
-    const msg = `Hi ${plan.patients.first_name}, this is your dental practice. Your next session for "${plan.title}" is due on ${due}. Please call us to confirm your appointment. Thank you!`;
+    const msg = buildReminderMessage(plan);
     const url = `https://wa.me/${wa}?text=${encodeURIComponent(msg)}`;
     const ok = await Linking.canOpenURL(url);
     if (!ok) { Alert.alert('WhatsApp unavailable', 'Could not open WhatsApp on this device.'); return; }
     Linking.openURL(url);
     updateTreatmentPlan(plan.id, { last_notified_at: new Date().toISOString() }).catch(() => {});
+  };
+
+  const callPatient = async () => {
+    if (!plan?.patients?.phone) return;
+    const digits = String(plan.patients.phone).replace(/\D/g, '');
+    if (!digits) { Alert.alert('Invalid phone', 'The phone number is not valid.'); return; }
+    const telUrl = `tel:${digits}`;
+    const ok = await Linking.canOpenURL(telUrl);
+    if (!ok) { Alert.alert('Phone unavailable', 'Could not open phone on this device.'); return; }
+    Linking.openURL(telUrl);
+  };
+
+  const emailPatient = async () => {
+    if (!plan?.patients?.email) return;
+    const msg = buildReminderMessage(plan);
+    const subject = `Treatment plan reminder — ${plan.title}`;
+    const mailUrl = `https://mail.google.com/mail/?view=cm&to=${encodeURIComponent(plan.patients.email)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(msg)}`;
+    const ok = await Linking.canOpenURL(mailUrl);
+    if (!ok) { Alert.alert('Gmail unavailable', 'Could not open Gmail on this device.'); return; }
+    Linking.openURL(mailUrl);
   };
 
   if (loading) {
@@ -218,6 +242,25 @@ export default function PlanDetailScreen() {
             <Text style={s.notifyText}>Remind patient of next session</Text>
           </TouchableOpacity>
         )}
+
+        {/* Secondary contact options */}
+        {isOpen && (plan.patients?.phone || plan.patients?.email) && (
+          <View style={s.notifySecondaryRow}>
+            {plan.patients?.phone && (
+              <TouchableOpacity style={s.notifySecondaryBtn} onPress={callPatient} activeOpacity={0.85}>
+                <Ionicons name="call" size={16} color={C.sage} />
+                <Text style={s.notifySecondaryText}>Call</Text>
+              </TouchableOpacity>
+            )}
+            {plan.patients?.email && (
+              <TouchableOpacity style={s.notifySecondaryBtn} onPress={emailPatient} activeOpacity={0.85}>
+                <Ionicons name="mail" size={16} color={C.sage} />
+                <Text style={s.notifySecondaryText}>Email</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
         {plan.last_notified_at ? (
           <Text style={s.lastNotified}>Last reminded {formatDate(plan.last_notified_at)}</Text>
         ) : null}
@@ -617,6 +660,9 @@ const s = StyleSheet.create({
 
   notifyBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#25D366', borderRadius: 14, paddingVertical: 13, marginBottom: 6 },
   notifyText:{ fontSize: 15, fontWeight: '600', color: '#fff' },
+  notifySecondaryRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  notifySecondaryBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: C.paper, borderWidth: 1, borderColor: C.rule, borderRadius: 12, paddingVertical: 10 },
+  notifySecondaryText: { fontSize: 13, fontWeight: '600', color: C.sage },
   lastNotified: { fontSize: 11, color: C.muted, textAlign: 'center', marginBottom: 12 },
 
   payRow:   { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: C.rule },

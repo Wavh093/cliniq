@@ -279,7 +279,22 @@ async function apiHandler(req, res, url) {
   if (route === 'reviews')   return send(res, 200, { reviews: [], total: 0, page: 1, limit: 20, pages: 1, avg_rating: null });
   if (route === 'inventory') return send(res, 200, { items: [] });
   if (route === 'analytics') return send(res, 200, { monthly_bookings: [], revenue: [], revenue_collected: [], payment_methods: {}, demographics: [], inventory_variance: [], low_stock: [], logs: [], rows: [] });
-  if (route === 'revenue')   return send(res, 200, { appointments: [], plan_sessions: [], summary: { total_appointments: 0, estimated_revenue: 0, amount_collected: 0, amount_outstanding: 0, inventory_cost: 0, net_revenue: 0 } });
+  if (route === 'revenue') {
+    if (q.resource === 'statement') {
+      const patient = db.patients.find(p => p.id === q.patient_id) || null;
+      return send(res, 200, {
+        statement: {
+          patient_id: q.patient_id, patient,
+          current: 0, d30: 0, d60: 0, d90: 0, d120: 0, total: 0, oldest: null, items: [],
+        },
+        as_at: new Date().toISOString().slice(0, 10),
+      });
+    }
+    if (q.resource === 'aging') {
+      return send(res, 200, { debtors: [], totals: { current: 0, d30: 0, d60: 0, d90: 0, d120: 0, total: 0 }, count: 0, as_at: new Date().toISOString().slice(0, 10) });
+    }
+    return send(res, 200, { appointments: [], plan_sessions: [], summary: { total_appointments: 0, estimated_revenue: 0, amount_collected: 0, amount_outstanding: 0, inventory_cost: 0, net_revenue: 0 } });
+  }
   if (route === 'bookings')  return send(res, 200, { slots: [] });
   if (route === 'notify')    return send(res, 200, { success: true, used: 0, limit: 10, remaining: 10 });
 

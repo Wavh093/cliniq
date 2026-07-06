@@ -7357,7 +7357,7 @@ function StatementModal({ patientId, onClose }) {
   };
 
   return (
-    <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="overlay" style={{ zIndex: 10000 }} onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" style={{maxWidth:640}} onClick={e => e.stopPropagation()}>
         <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:4}}>
           <h3 className="modal-title" style={{margin:0}}>Statement of account</h3>

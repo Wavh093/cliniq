@@ -11,7 +11,7 @@ import { Calendar } from 'react-native-calendars';
 import { C } from '../constants/theme';
 import type { Appointment } from '../lib/api';
 import { getPractice, saveDocument, getMySignature, API_BASE, type PracticeConfig } from '../lib/api';
-import { letterheadHeader, LETTERHEAD_CSS } from '../lib/docTemplate';
+import { letterheadHeader, LETTERHEAD_CSS, genRefSuffix } from '../lib/docTemplate';
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -69,16 +69,12 @@ function buildHtml(p: {
   letterhead: string | null;
 }): string {
   const today    = displayDate(todayIso());
-  const patSub   = [
-    p.dateOfBirth ? `DOB: ${displayDate(p.dateOfBirth)}` : '',
-    p.idNumber    ? `ID: ${p.idNumber}` : '',
-  ].filter(Boolean).join('  |  ');
-  const contact  = [p.phone, p.email].filter(Boolean).join('  |  ');
+  const refNum = `RL-${todayIso().replace(/-/g, '')}-${genRefSuffix()}`;
   const sig      = p.signatureSvg
     ? p.signatureSvg.startsWith('data:')
-      ? `<img src="${p.signatureSvg}" style="height:64px;max-width:220px;display:block;margin:6px 0 2px;object-fit:contain;">`
-      : `<div style="margin:6px 0 2px;">${p.signatureSvg}</div>`
-    : `<div style="border-top:1.5px solid #bbb;width:220px;margin:24px 0 6px;"></div>`;
+      ? `<img src="${p.signatureSvg}" style="height:60px;max-width:220px;display:block;margin:12px 0 0;object-fit:contain;">`
+      : `<div style="margin:12px 0 0;">${p.signatureSvg}</div>`
+    : '';
 
   return `<!DOCTYPE html>
 <html>
@@ -87,42 +83,39 @@ function buildHtml(p: {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   *{box-sizing:border-box;}
-  body{font-family:'Helvetica Neue',Arial,sans-serif;margin:0;padding:0;color:#1a2531;background:#fff;}
-  .page{max-width:680px;margin:0 auto;padding:44px 52px;}
-  .lh{display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:18px;border-bottom:3px solid #0a4a5c;margin-bottom:28px;}
-  .pn{font-size:22px;font-weight:800;color:#0a4a5c;letter-spacing:-0.3px;}
-  .ps{font-size:12px;color:#6b7280;margin-top:2px;}
-  .dd{font-size:13px;color:#6b7280;text-align:right;line-height:1.5;}
-  h2{color:#0a4a5c;font-size:16px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;border-bottom:1px solid #e5e7eb;padding-bottom:10px;margin:0 0 22px;}
-  .dear{font-size:15px;color:#374151;margin-bottom:18px;}
-  .re{background:#eef6fb;border-left:4px solid #0a4a5c;padding:14px 18px;border-radius:0 8px 8px 0;margin-bottom:22px;}
-  .rn{font-size:17px;font-weight:700;color:#0a4a5c;}
-  .rs{font-size:13px;color:#4b5563;margin-top:3px;}
-  .intro{font-size:14px;line-height:1.75;color:#374151;margin-bottom:8px;}
-  .validity{background:#f8fafc;border:1.5px solid #dde3ea;border-radius:10px;padding:14px 18px;margin-bottom:22px;}
-  .vl{font-size:11px;text-transform:uppercase;font-weight:700;color:#0a4a5c;letter-spacing:0.5px;margin-bottom:6px;}
-  .vd{font-size:15px;font-weight:600;color:#0a4a5c;}
-  .msg{background:#fff;border:1px solid #e0e3e8;border-radius:8px;padding:14px 18px;margin-bottom:8px;}
-  .ml{font-size:11px;text-transform:uppercase;font-weight:700;color:#6b7280;letter-spacing:0.5px;margin-bottom:6px;}
-  .mt{font-size:14px;color:#374151;line-height:1.65;white-space:pre-wrap;}
-  .contact{font-size:13px;color:#6b7280;margin-bottom:28px;}
-  .ss{margin-top:4px;}
-  .sl{font-size:11px;text-transform:uppercase;font-weight:700;color:#6b7280;letter-spacing:0.5px;margin-bottom:2px;}
-  .cn{font-size:14px;font-weight:600;color:#0a4a5c;margin-top:2px;}
-  .cp{font-size:12px;color:#9ca3af;margin-top:1px;}
-  .ft{margin-top:44px;padding-top:14px;border-top:1px solid #e5e7eb;font-size:11px;color:#9ca3af;text-align:center;line-height:1.6;}
+  body{font-family:-apple-system,'Segoe UI','Helvetica Neue',sans-serif;margin:0;padding:0;color:#1a2531;background:#f5f5f5;}
+  .page{max-width:680px;margin:20px auto;padding:52px 48px;box-shadow:0 1px 3px rgba(0,0,0,0.08);}
+  .salutation{font-size:14px;color:#374151;margin-bottom:20px;line-height:1.6;}
+  .re{background:#f0f8fc;border-left:5px solid #0a4a5c;padding:16px 18px;border-radius:0 4px 4px 0;margin-bottom:24px;}
+  .rn{font-size:16px;font-weight:700;color:#0a4a5c;}
+  .rs{font-size:13px;color:#5a6370;margin-top:4px;}
+  .intro{font-size:14px;line-height:1.8;color:#374151;margin-bottom:22px;}
+  .validity{background:#f9fafb;border:1px solid #dde3ea;border-radius:6px;padding:18px 20px;margin-bottom:24px;}
+  .vl{font-size:10px;text-transform:uppercase;font-weight:700;color:#6b7280;letter-spacing:0.7px;margin-bottom:8px;}
+  .vd{font-size:16px;font-weight:600;color:#0a4a5c;}
+  .msg{background:#fff;border:1px solid #e5e7eb;border-radius:6px;padding:16px 18px;margin-bottom:24px;}
+  .ml{font-size:10px;text-transform:uppercase;font-weight:700;color:#6b7280;letter-spacing:0.7px;margin-bottom:8px;}
+  .mt{font-size:14px;color:#374151;line-height:1.7;white-space:pre-wrap;}
+  .contact{font-size:12px;color:#6b7280;margin-bottom:28px;font-style:italic;}
+  .ss{margin-top:32px;padding-top:20px;border-top:1px solid #e5e7eb;}
+  .sl{font-size:10px;text-transform:uppercase;font-weight:700;color:#6b7280;letter-spacing:0.7px;margin-bottom:14px;display:block;}
+  .cn{font-size:14px;font-weight:700;color:#0a4a5c;margin:0;}
+  .cp{font-size:11px;color:#6b7280;margin:3px 0 0;}
+  .ft{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;font-size:10px;color:#9ca3af;text-align:center;line-height:1.7;letter-spacing:0.3px;}
   ${LETTERHEAD_CSS}
 </style>
 </head>
 <body>
 <div class="page">
   ${letterheadHeader({ letterhead: p.letterhead, practiceName: p.practiceName, practiceNumber: p.practiceNumber, dateText: today })}
-  <h2>Referral Letter</h2>
-  <div class="dear">Dear ${p.referTo ? `Dr / ${p.referTo}` : 'Sir / Madam'},</div>
+  <div class="doctitle">Referral Letter</div>
+  <div class="docref">Ref: ${refNum}</div>
+  <p class="salutation">Dear ${p.referTo ? `Dr ${p.referTo}` : 'Sir / Madam'},</p>
   <div class="re">
     <div class="rn">${p.patientName}</div>
-    ${patSub ? `<div class="rs">${patSub}</div>` : ''}
-    ${contact ? `<div class="rs">${contact}</div>` : ''}
+    ${p.dateOfBirth ? `<div class="rs">DOB: ${displayDate(p.dateOfBirth)}</div>` : ''}
+    ${p.idNumber ? `<div class="rs">ID: ${p.idNumber}</div>` : ''}
+    ${(p.phone || p.email) ? `<div class="rs">${[p.phone, p.email].filter(Boolean).join(' / ')}</div>` : ''}
   </div>
   <p class="intro">
     I am referring the above-named patient to your care for further assessment and management.
@@ -132,16 +125,17 @@ function buildHtml(p: {
     <div class="vd">${displayDate(p.fromDate)} &ndash; ${displayDate(p.toDate)}</div>
   </div>
   <div class="msg">
-    <div class="ml">Clinical Notes / Reason for Referral</div>
+    <div class="ml">Reason for Referral</div>
     <div class="mt">${p.message || 'Please assess and manage as appropriate.'}</div>
   </div>
-  ${contact ? `<div class="contact">Patient contact: ${contact}</div>` : ''}
+  ${(p.phone || p.email) ? `<div class="contact">Patient contact: ${[p.phone, p.email].filter(Boolean).join(' / ')}</div>` : ''}
   <div class="ss">
-    <div class="sl">Referring Clinician</div>
-    ${sig}
-    <p style="margin:4px 0;font-size:13px"><strong>${p.clinicianName || '___________________________'}</strong></p>
-    ${p.doctorQualification ? `<p style="margin:2px 0;font-size:12px;color:#666">${p.doctorQualification}</p>` : ''}
-    ${p.practiceNumber ? `<p style="margin:2px 0;font-size:12px;color:#666">Practice No: ${p.practiceNumber}</p>` : ''}
+    <span class="sl">Referring Clinician</span>
+    ${p.signatureSvg ? sig : ''}
+    <div class="sig-line"></div>
+    <p class="cn">${p.clinicianName || '___________________________'}</p>
+    ${p.doctorQualification ? `<p class="cp">${p.doctorQualification}</p>` : ''}
+    ${p.practiceNumber ? `<p class="cp">Practice No: ${p.practiceNumber}</p>` : ''}
   </div>
   <div class="ft">
     This letter was issued by ${p.practiceName}.<br>
