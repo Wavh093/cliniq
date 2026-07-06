@@ -11,9 +11,6 @@
 <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
 <script src="https://unpkg.com/@babel/standalone@7.26.10/babel.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 <style>
   :root {
     --sage:      #0a4a5c;
@@ -1509,6 +1506,32 @@ function ICD10CodePicker({ items, onChange }) {
   );
 }
 
+/* ── On-demand CDN script loading (chart.js / jsPDF are not needed on
+      initial load, so they are injected only when first used) ───── */
+const _scriptPromises = new Map();
+function loadScript(url) {
+  if (_scriptPromises.has(url)) return _scriptPromises.get(url);
+  const p = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = url;
+    s.onload = () => resolve();
+    s.onerror = () => {
+      _scriptPromises.delete(url);            // allow retry after a failed load
+      s.remove();
+      reject(new Error('Failed to load ' + url));
+    };
+    document.head.appendChild(s);
+  });
+  _scriptPromises.set(url, p);
+  return p;
+}
+const loadChartJs = () => loadScript('https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js');
+async function loadJsPDF() {
+  // autotable attaches to the jsPDF prototype, so it must load strictly AFTER jspdf
+  await loadScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');
+  await loadScript('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js');
+}
+
 /* ── generateClaimPDF ─────────────────────────────────────────── */
 async function generateClaimPDF(apptId) {
   // Fetch full claim data from the server
@@ -1520,6 +1543,9 @@ async function generateClaimPDF(apptId) {
     showToast('Could not load claim data: ' + e.message, 'error');
     return;
   }
+
+  try { await loadJsPDF(); }
+  catch (e) { showToast('PDF library could not be loaded — check internet connection.', 'error'); return; }
 
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
@@ -3497,8 +3523,9 @@ function QuadrantDiagram({ toothFdi, surfaces, onSaveSurface }) {
   );
 }
 
-function printPatientRecord(pt) {
-  if (!window.jspdf) { showToast('PDF library not loaded — check internet connection.', 'error'); return; }
+async function printPatientRecord(pt) {
+  try { await loadJsPDF(); }
+  catch (e) { showToast('PDF library could not be loaded — check internet connection.', 'error'); return; }
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const margin = 20;
@@ -6367,115 +6394,118 @@ function AnalyticsPage() {
   // Build charts after data loads
   useEffect(() => {
     if (!data || loading) return;
-
-    // Bookings chart
-    if (bookingsChartRef.current && data.monthly_bookings?.length) {
-      if (bookingsChart.current) bookingsChart.current.destroy();
-      const sorted = [...data.monthly_bookings].reverse().slice(-12);
-      bookingsChart.current = new Chart(bookingsChartRef.current, {
-        type: 'bar',
-        data: {
-          labels: sorted.map(r => r.month?.slice(0,7) || ''),
-          datasets: [
-            { label:'Completed', data: sorted.map(r=>r.completed||0),  backgroundColor:'rgba(74,222,128,0.7)',  borderRadius:4 },
-            { label:'Cancelled', data: sorted.map(r=>r.cancelled||0), backgroundColor:'rgba(248,113,113,0.5)', borderRadius:4 },
-            { label:'Pending',   data: sorted.map(r=>(r.total_bookings||0)-(r.completed||0)-(r.cancelled||0)-(r.no_show||0)), backgroundColor:'rgba(251,191,36,0.5)', borderRadius:4 },
-          ],
-        },
-        options: {
-          responsive: true, maintainAspectRatio: false,
-          plugins: { legend: { labels: { color:'#6B3050', font:{size:11} } } },
-          scales: {
-            x: { stacked:true, ticks:{color:'#A0709A',font:{size:10}}, grid:{color:'rgba(10,74,92,0.08)'} },
-            y: { stacked:true, ticks:{color:'#A0709A',font:{size:10}}, grid:{color:'rgba(10,74,92,0.08)'} },
-          },
-        },
-      });
-    }
-
-    // Revenue chart — estimated vs collected
-    if (revenueChartRef.current && (data.revenue?.length || data.revenue_collected?.length)) {
-      if (revenueChart.current) revenueChart.current.destroy();
-
-      const estimatedByMonth = Object.fromEntries(
-        (data.revenue || []).map(r => [r.month?.slice(0,7), r.total_price_from || 0])
-      );
-      const collectedByMonth = Object.fromEntries(
-        (data.revenue_collected || []).map(r => [r.month, r.total_collected || 0])
-      );
-      const allMonths = [...new Set([
-        ...(data.revenue || []).map(r => r.month?.slice(0,7)).filter(Boolean),
-        ...(data.revenue_collected || []).map(r => r.month).filter(Boolean),
-      ])].sort().slice(-12);
-
-      revenueChart.current = new Chart(revenueChartRef.current, {
-        type: 'line',
-        data: {
-          labels: allMonths,
-          datasets: [
-            {
-              label: 'Estimated (R)',
-              data: allMonths.map(m => estimatedByMonth[m] || 0),
-              borderColor: 'rgba(236,72,153,0.55)',
-              backgroundColor: 'rgba(236,72,153,0.06)',
-              borderDash: [5, 4],
-              fill: true, tension: 0.35, pointRadius: 3,
-            },
-            {
-              label: 'Collected (R)',
-              data: allMonths.map(m => collectedByMonth[m] || 0),
-              borderColor: 'rgba(21,128,61,0.9)',
-              backgroundColor: 'rgba(21,128,61,0.10)',
-              fill: true, tension: 0.35, pointRadius: 4,
-              pointBackgroundColor: 'rgba(21,128,61,1)',
-            },
-          ],
-        },
-        options: {
-          responsive: true, maintainAspectRatio: false,
-          plugins: { legend: { labels: { color:'#6B3050', font:{size:11} } } },
-          scales: {
-            x: { ticks:{color:'#A0709A',font:{size:10}}, grid:{color:'rgba(10,74,92,0.08)'} },
-            y: { ticks:{color:'#A0709A',font:{size:10},callback:v=>`R${(v/1000).toFixed(0)}k`}, grid:{color:'rgba(10,74,92,0.08)'} },
-          },
-        },
-      });
-    }
-
-    // Payment method breakdown — doughnut
-    if (paymentChartRef.current && data.payment_methods) {
-      if (paymentChart.current) paymentChart.current.destroy();
-      const pm = data.payment_methods;
-      const total = (pm.cash || 0) + (pm.card || 0) + (pm.medical_aid || 0);
-      if (total > 0) {
-        paymentChart.current = new Chart(paymentChartRef.current, {
-          type: 'doughnut',
+    let cancelled = false;
+    loadChartJs().then(() => {
+      if (cancelled) return;
+      // Bookings chart
+      if (bookingsChartRef.current && data.monthly_bookings?.length) {
+        if (bookingsChart.current) bookingsChart.current.destroy();
+        const sorted = [...data.monthly_bookings].reverse().slice(-12);
+        bookingsChart.current = new Chart(bookingsChartRef.current, {
+          type: 'bar',
           data: {
-            labels: ['Cash', 'Card / EFT', 'Medical aid'],
-            datasets: [{
-              data: [pm.cash || 0, pm.card || 0, pm.medical_aid || 0],
-              backgroundColor: [
-                'rgba(21,128,61,0.82)',
-                'rgba(14,116,144,0.82)',
-                'rgba(236,72,153,0.82)',
-              ],
-              borderWidth: 0,
-              hoverOffset: 6,
-            }],
+            labels: sorted.map(r => r.month?.slice(0,7) || ''),
+            datasets: [
+              { label:'Completed', data: sorted.map(r=>r.completed||0),  backgroundColor:'rgba(74,222,128,0.7)',  borderRadius:4 },
+              { label:'Cancelled', data: sorted.map(r=>r.cancelled||0), backgroundColor:'rgba(248,113,113,0.5)', borderRadius:4 },
+              { label:'Pending',   data: sorted.map(r=>(r.total_bookings||0)-(r.completed||0)-(r.cancelled||0)-(r.no_show||0)), backgroundColor:'rgba(251,191,36,0.5)', borderRadius:4 },
+            ],
           },
           options: {
             responsive: true, maintainAspectRatio: false,
-            cutout: '68%',
-            plugins: {
-              legend: { position:'bottom', labels:{ color:'#6B3050', font:{size:11}, padding:14 } },
-              tooltip: { callbacks: { label: ctx => ` ${ctx.label}: ${ctx.raw} appt${ctx.raw !== 1 ? 's' : ''}` } },
+            plugins: { legend: { labels: { color:'#6B3050', font:{size:11} } } },
+            scales: {
+              x: { stacked:true, ticks:{color:'#A0709A',font:{size:10}}, grid:{color:'rgba(10,74,92,0.08)'} },
+              y: { stacked:true, ticks:{color:'#A0709A',font:{size:10}}, grid:{color:'rgba(10,74,92,0.08)'} },
             },
           },
         });
       }
-    }
 
+      // Revenue chart — estimated vs collected
+      if (revenueChartRef.current && (data.revenue?.length || data.revenue_collected?.length)) {
+        if (revenueChart.current) revenueChart.current.destroy();
+
+        const estimatedByMonth = Object.fromEntries(
+          (data.revenue || []).map(r => [r.month?.slice(0,7), r.total_price_from || 0])
+        );
+        const collectedByMonth = Object.fromEntries(
+          (data.revenue_collected || []).map(r => [r.month, r.total_collected || 0])
+        );
+        const allMonths = [...new Set([
+          ...(data.revenue || []).map(r => r.month?.slice(0,7)).filter(Boolean),
+          ...(data.revenue_collected || []).map(r => r.month).filter(Boolean),
+        ])].sort().slice(-12);
+
+        revenueChart.current = new Chart(revenueChartRef.current, {
+          type: 'line',
+          data: {
+            labels: allMonths,
+            datasets: [
+              {
+                label: 'Estimated (R)',
+                data: allMonths.map(m => estimatedByMonth[m] || 0),
+                borderColor: 'rgba(236,72,153,0.55)',
+                backgroundColor: 'rgba(236,72,153,0.06)',
+                borderDash: [5, 4],
+                fill: true, tension: 0.35, pointRadius: 3,
+              },
+              {
+                label: 'Collected (R)',
+                data: allMonths.map(m => collectedByMonth[m] || 0),
+                borderColor: 'rgba(21,128,61,0.9)',
+                backgroundColor: 'rgba(21,128,61,0.10)',
+                fill: true, tension: 0.35, pointRadius: 4,
+                pointBackgroundColor: 'rgba(21,128,61,1)',
+              },
+            ],
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { labels: { color:'#6B3050', font:{size:11} } } },
+            scales: {
+              x: { ticks:{color:'#A0709A',font:{size:10}}, grid:{color:'rgba(10,74,92,0.08)'} },
+              y: { ticks:{color:'#A0709A',font:{size:10},callback:v=>`R${(v/1000).toFixed(0)}k`}, grid:{color:'rgba(10,74,92,0.08)'} },
+            },
+          },
+        });
+      }
+
+      // Payment method breakdown — doughnut
+      if (paymentChartRef.current && data.payment_methods) {
+        if (paymentChart.current) paymentChart.current.destroy();
+        const pm = data.payment_methods;
+        const total = (pm.cash || 0) + (pm.card || 0) + (pm.medical_aid || 0);
+        if (total > 0) {
+          paymentChart.current = new Chart(paymentChartRef.current, {
+            type: 'doughnut',
+            data: {
+              labels: ['Cash', 'Card / EFT', 'Medical aid'],
+              datasets: [{
+                data: [pm.cash || 0, pm.card || 0, pm.medical_aid || 0],
+                backgroundColor: [
+                  'rgba(21,128,61,0.82)',
+                  'rgba(14,116,144,0.82)',
+                  'rgba(236,72,153,0.82)',
+                ],
+                borderWidth: 0,
+                hoverOffset: 6,
+              }],
+            },
+            options: {
+              responsive: true, maintainAspectRatio: false,
+              cutout: '68%',
+              plugins: {
+                legend: { position:'bottom', labels:{ color:'#6B3050', font:{size:11}, padding:14 } },
+                tooltip: { callbacks: { label: ctx => ` ${ctx.label}: ${ctx.raw} appt${ctx.raw !== 1 ? 's' : ''}` } },
+              },
+            },
+          });
+        }
+      }
+    }).catch(e => console.warn('Chart.js failed to load:', e));
     return () => {
+      cancelled = true;
       bookingsChart.current?.destroy();
       revenueChart.current?.destroy();
       paymentChart.current?.destroy();
@@ -10099,8 +10129,9 @@ function fmtR(n) {
 }
 
 /* ── PDF export ─────────────────────────────────────────────── */
-function exportPlanPDF(plan, sessions) {
-  if (!window.jspdf) { showToast('PDF library not loaded — check internet connection.', 'error'); return; }
+async function exportPlanPDF(plan, sessions) {
+  try { await loadJsPDF(); }
+  catch (e) { showToast('PDF library could not be loaded — check internet connection.', 'error'); return; }
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const W = 210, M = 18, CW = W - M * 2;
