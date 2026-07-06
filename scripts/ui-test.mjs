@@ -304,6 +304,86 @@ async function main() {
   check('plan edit saves (1 / 6)', true);
   await page.screenshot({ path: path.join(SHOTS, '4-treatment-plan.png') });
 
+  // ── Appointments — unlinked bookings panel ──
+  console.log('\nAppointments — unlinked bookings panel');
+
+  // Step 0: Close the plan modal and navigate away
+  await page.keyboard.press('Escape');
+  await page.getByText(/1 \/ 6 sessions/).waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {});
+  await page.getByText('Patients', { exact: true }).first().click();
+  await page.getByText('Jane Smith').first().waitFor({ timeout: 8000 });
+
+  // Step 1: Register configurable route for the unlinked fetch
+  let unlinkedDelayMs = 600;
+  let unlinkedBody = { appointments: [] };
+  await context.route(u => u.href.includes('needs_link=true'), async route => {
+    if (unlinkedDelayMs) await new Promise(r => setTimeout(r, unlinkedDelayMs));
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(unlinkedBody) });
+  });
+
+  // Step 2: EMPTY CASE — panel should never render, even while fetching
+  // Text-based sentinel scoped to #root: the inline <script type="text/babel"> is a
+  // sibling of #root inside <body>, so document.body.textContent ALWAYS contains the
+  // literal 'Online bookings' JSX source — #root.textContent is rendered text only.
+  await page.evaluate(() => {
+    window.__unlinkedPanelSeen = false;
+    const root = document.getElementById('root');
+    const probe = () => { if (root.textContent.includes('Online bookings')) window.__unlinkedPanelSeen = true; };
+    new MutationObserver(probe).observe(root, { childList: true, subtree: true, characterData: true });
+    probe();
+  });
+
+  const respP = page.waitForResponse(r => r.url().includes('needs_link=true'));
+  await page.getByText('Appointments', { exact: true }).first().click();
+
+  // Wait for the page to mount (check for status filter) while fetch is still pending
+  await page.locator('select').first().waitFor({ timeout: 8000 });
+
+  // Mid-flight sample (~250-300ms after click)
+  await page.waitForTimeout(300);
+  check('empty: panel absent mid-fetch',
+    (await page.locator('#root').getByText('Online bookings', { exact: false }).count() === 0) &&
+    (await page.evaluate(() => window.__unlinkedPanelSeen) === false)
+  );
+
+  // Wait for response and verify panel never appeared
+  await respP;
+  await page.waitForTimeout(400);
+  check('empty: panel never appeared during entire lifecycle', await page.evaluate(() => window.__unlinkedPanelSeen) === false);
+  check('empty: needs_link fetch actually fired', (await respP).ok());
+
+  // Step 3: NON-EMPTY CASE — panel should appear when there is data
+  unlinkedDelayMs = 0;
+  unlinkedBody = {
+    appointments: [{
+      id: 'unl-1',
+      appointment_date: '2026-07-10',
+      appointment_time: '09:00:00',
+      status: 'pending',
+      needs_patient_link: true,
+      patients: { first_name: 'Walkin', last_name: 'Booker', phone: '0821112222' },
+      services: { name: 'Consultation' }
+    }]
+  };
+
+  // Remount Appointments page: click Patients first, wait for stable list, then click Appointments
+  await page.getByText('Patients', { exact: true }).first().click();
+  await page.getByText('Jane Smith').first().waitFor({ timeout: 8000 });
+
+  await page.getByText('Appointments', { exact: true }).first().click();
+
+  // Assert panel appears with data
+  await page.locator('#root').getByText('Online bookings', { exact: false }).waitFor({ timeout: 8000 });
+  check('non-empty: header text appears', true);
+  // The same MutationObserver from the empty case is still installed (SPA, no navigation):
+  // it MUST have fired now that the panel is rendered — proves the empty-case pass was not vacuous.
+  check('sentinel detects panel when present (detector sanity)', await page.evaluate(() => window.__unlinkedPanelSeen) === true);
+  check('non-empty: count badge shows 1', await page.locator('span').filter({ hasText: /^1$/ }).first().isVisible());
+  check('non-empty: row renders Walkin Booker', await page.getByText('Walkin Booker').isVisible());
+  check('non-empty: service name Consultation shown', await page.getByText('Consultation').isVisible());
+
+  await page.screenshot({ path: path.join(SHOTS, '5-unlinked-panel.png') });
+
   // ── Summary ──
   console.log(`\n${passed} passed, ${failed} failed`);
   await browser.close();

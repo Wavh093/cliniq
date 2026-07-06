@@ -2157,14 +2157,12 @@ function Appointments({ onNavigate, initialPayload }) {
   // future Healthbridge integration (see ClaimsPage + migrations/024_claims_module.sql).
 
   // Unlinked returning-patient appointments
-  const [unlinked,        setUnlinked]       = useState([]);
-  const [unlinkedLoading, setUnlinkedLoading]= useState(true);
+  const [unlinked, setUnlinked] = useState([]);
 
   const loadUnlinked = useCallback(() => {
-    setUnlinkedLoading(true);
     api('/api/appointments?needs_link=true')
-      .then(d => { setUnlinked(d.appointments || []); setUnlinkedLoading(false); })
-      .catch(e => { showToast(e.message || 'Could not load unlinked appointments.', 'error'); setUnlinkedLoading(false); });
+      .then(d => { setUnlinked(d.appointments || []); })
+      .catch(e => { showToast(e.message || 'Could not load unlinked appointments.', 'error'); });
   }, []);
 
   useEffect(() => { loadUnlinked(); }, [loadUnlinked]);
@@ -2376,17 +2374,15 @@ function Appointments({ onNavigate, initialPayload }) {
       </div>
 
       {/* ── Needs-linking section ── */}
-      {(unlinkedLoading || unlinked.length > 0) && (
+      {unlinked.length > 0 && (
         <div style={{marginBottom:32}}>
           <div style={{display:'flex', alignItems:'center', gap:10, marginBottom:12}}>
             <div style={{fontSize:11, fontWeight:600, letterSpacing:'0.12em', textTransform:'uppercase', color:'#92400e'}}>
               Online bookings — needs to be matched to a patient record
             </div>
-            {!unlinkedLoading && (
-              <span style={{fontSize:11, background:'#fef3c7', border:'1px solid #fcd34d', color:'#92400e', borderRadius:10, padding:'1px 8px', fontWeight:600}}>
-                {unlinked.length}
-              </span>
-            )}
+            <span style={{fontSize:11, background:'#fef3c7', border:'1px solid #fcd34d', color:'#92400e', borderRadius:10, padding:'1px 8px', fontWeight:600}}>
+              {unlinked.length}
+            </span>
           </div>
           <div className="card" style={{padding:0, overflow:'hidden', border:'1px solid #fcd34d'}}>
             <div className="table-wrap">
@@ -2398,7 +2394,7 @@ function Appointments({ onNavigate, initialPayload }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {unlinkedLoading ? <SkeletonRows n={2} /> : unlinked.map(a => (
+                  {unlinked.map(a => (
                     <tr key={a.id} style={{cursor:'pointer'}} onClick={() => setSelected(a)}>
                       <td className="td-main">{fmtDateShort(a.appointment_date)}</td>
                       <td className="mono">{a.appointment_time?.slice(0,5)}</td>
