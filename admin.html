@@ -9297,6 +9297,7 @@ function SettingsPage({ supabase, session }) {
   const [staffLoading, setStaffLoading] = useState(true);
   const [inviteEmail,  setInviteEmail]  = useState('');
   const [inviteName,   setInviteName]   = useState('');
+  const [inviteRole,   setInviteRole]   = useState('receptionist');
   const [inviting,     setInviting]     = useState(false);
   const [inviteErr,    setInviteErr]    = useState('');
   const [inviteOk,     setInviteOk]     = useState(false);
@@ -9321,10 +9322,10 @@ function SettingsPage({ supabase, session }) {
     try {
       await api('/api/staff', {
         method: 'POST',
-        body: JSON.stringify({ email: inviteEmail.trim(), name: inviteName.trim() }),
+        body: JSON.stringify({ email: inviteEmail.trim(), name: inviteName.trim(), role: inviteRole }),
       });
       setInviteOk(true);
-      setInviteEmail(''); setInviteName('');
+      setInviteEmail(''); setInviteName(''); setInviteRole('receptionist');
       const d = await api('/api/staff');
       setStaff(d.staff || []);
       showToast(`Invite sent to ${inviteEmail.trim()}`);
@@ -9601,6 +9602,9 @@ function SettingsPage({ supabase, session }) {
                     <div style={{fontWeight:500,fontSize:13}}>{s.name || '—'}</div>
                     <div style={{fontSize:11,color:'var(--muted)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{s.email || '—'}</div>
                   </div>
+                  <span style={{fontSize:11,color:'var(--muted)',textTransform:'capitalize',background:'rgba(10,74,92,0.06)',padding:'3px 10px',borderRadius:20,flexShrink:0}}>
+                    {s.role || 'receptionist'}
+                  </span>
                   {isMe ? (
                     <span style={{fontSize:11,color:'var(--sage)',fontWeight:600,background:'rgba(10,74,92,0.08)',padding:'3px 10px',borderRadius:20}}>You</span>
                   ) : confirmRemove?.id === s.id ? (
@@ -9643,6 +9647,14 @@ function SettingsPage({ supabase, session }) {
               <label>Email address</label>
               <input type="email" value={inviteEmail} placeholder="e.g. thandi@kliniq.co.za"
                 onChange={e => setInviteEmail(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>Role</label>
+              <select value={inviteRole} onChange={e => setInviteRole(e.target.value)}>
+                <option value="receptionist">Receptionist</option>
+                <option value="dentist">Dentist</option>
+                <option value="admin">Admin</option>
+              </select>
             </div>
             {inviteErr && <div className="alert alert-error" style={{marginBottom:0}}>{inviteErr}</div>}
             {inviteOk  && <div style={{fontSize:13,color:'var(--green)',fontWeight:500}}>✓ Invite sent! They'll receive an email shortly.</div>}
