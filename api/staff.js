@@ -6,8 +6,11 @@
  * GET  ?resource=practice      → { practice }  Auth required.
  * PATCH ?resource=practice     → { practice }  Auth required.
  * GET  → { staff: [...] }      Auth required.
- * POST { name, email }         → 201 { success: true }  Auth required.
- * DELETE ?id=UUID              → 200 { success: true }  Auth required.
+ * POST { name, email, role? }  → 201 { success: true }  Admin staff only.
+ *                                 role defaults to 'receptionist' (least
+ *                                 privilege) if omitted or not one of
+ *                                 admin/receptionist/dentist.
+ * DELETE ?id=UUID              → 200 { success: true }  Admin staff only.
  */
 const { createClient } = require('@supabase/supabase-js');
 const { adminClient, cors, parseBody, PRACTICE_ID, requireStaff } = require('./_lib/supabase');
@@ -106,6 +109,12 @@ module.exports = async function handler(req, res) {
 
   // ── POST — invite new staff member ────────────────────────────
   if (req.method === 'POST') {
+    if (rateLimit(req, res, 5, 60_000)) return;
+
+    if (user.role !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can invite staff members' });
+    }
+
     const body = await parseBody(req);
     const { name, email } = body;
 
@@ -114,6 +123,11 @@ module.exports = async function handler(req, res) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
       return res.status(400).json({ error: 'Invalid email address' });
     }
+
+    // Least privilege by default: only accept a role from the allowed set,
+    // otherwise fall back to the lowest-privilege role rather than admin.
+    const ALLOWED_ROLES = ['admin', 'receptionist', 'dentist'];
+    const role = ALLOWED_ROLES.includes(body.role) ? body.role : 'receptionist';
 
     // staff.first_name/last_name are separate NOT NULL columns — split the single
     // "full name" field the invite form collects on the first space.
@@ -168,13 +182,25 @@ module.exports = async function handler(req, res) {
         first_name,
         last_name,
         email:        email.toLowerCase().trim(),
-        role:         'admin',
+        role,
         active:       true,
       });
 
     if (staffErr) {
       console.error('[staff POST] staff insert error', staffErr);
-      // Non-fatal — user is invited, staff record will sync on next login
+      // The Supabase Auth user was created, but the staff row failed (e.g.
+      // invited.user?.id was falsy, violating the NOT NULL user_id FK). Left
+      // alone, this burns the email address on a ghost auth account that can
+      // never log in as staff. Best-effort roll it back and report failure —
+      // do NOT return 201, there is no "sync on next login" anywhere.
+      if (invited.user?.id) {
+        try {
+          await adminSb.auth.admin.deleteUser(invited.user.id);
+        } catch (rollbackErr) {
+          console.error('[staff POST] rollback deleteUser failed', rollbackErr);
+        }
+      }
+      return res.status(500).json({ error: 'Could not create staff record — please try again' });
     }
 
     return res.status(201).json({ success: true });
@@ -182,6 +208,12 @@ module.exports = async function handler(req, res) {
 
   // ── DELETE — deactivate staff member ─────────────────────────
   if (req.method === 'DELETE') {
+    if (rateLimit(req, res, 10, 60_000)) return;
+
+    if (user.role !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can remove staff members' });
+    }
+
     const { id } = req.query;
     if (!id) return res.status(400).json({ error: 'id is required' });
 
