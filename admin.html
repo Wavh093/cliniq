@@ -9207,11 +9207,20 @@ function SettingsPage({ supabase, session }) {
 
   const savePw = async () => {
     setPwErr(''); setPwOk(false);
+    if (!pwForm.current.trim()) { setPwErr('Current password is required.'); return; }
     if (!pwForm.next.trim()) { setPwErr('New password is required.'); return; }
     if (pwForm.next.length < 8) { setPwErr('Password must be at least 8 characters.'); return; }
     if (pwForm.next !== pwForm.confirm) { setPwErr('New passwords do not match.'); return; }
     setPwSaving(true);
     try {
+      // Re-verify the caller actually knows the current password before allowing a
+      // change — an open/stolen session alone must not be enough (signInWithPassword
+      // hits Supabase Auth directly, so this can't be spoofed client-side).
+      const { error: verifyError } = await supabase.auth.signInWithPassword({
+        email: user.email, password: pwForm.current,
+      });
+      if (verifyError) { setPwErr('Current password is incorrect.'); setPwSaving(false); return; }
+
       const { error } = await supabase.auth.updateUser({ password: pwForm.next });
       if (error) throw error;
       setPwOk(true);
@@ -9553,6 +9562,11 @@ function SettingsPage({ supabase, session }) {
 
         <div style={{fontSize:13,fontWeight:600,marginBottom:14}}>Change password</div>
         <div style={{display:'flex',flexDirection:'column',gap:12,maxWidth:380}}>
+          <div className="field">
+            <label>Current password</label>
+            <input type="password" value={pwForm.current} placeholder="Your current password"
+              onChange={e => setPwForm(p => ({...p, current: e.target.value}))} autoComplete="current-password" />
+          </div>
           <div className="field">
             <label>New password</label>
             <input type="password" value={pwForm.next} placeholder="At least 8 characters"
