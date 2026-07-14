@@ -11165,12 +11165,40 @@ function CreateTreatmentPlanModal({ onClose, onDone }) {
 /* ════════════════════════════════════════════════════════════
    AI CHAT ASSISTANT — floating bubble, available on every page
 ════════════════════════════════════════════════════════════ */
-function ChatAssistant() {
+// Splits a Klara reply on [[link:key]] tokens into an array of React nodes:
+// plain text segments unchanged, and a clickable chip for every token whose
+// key is present in `links` (server already stripped any unregistered key —
+// this is a second, defensive layer, not the primary guarantee). No
+// markdown parsing, no dangerouslySetInnerHTML — text segments are always
+// rendered as plain text nodes.
+function renderKlaraContent(content, links, onLinkClick) {
+  const byKey = {};
+  (links || []).forEach(l => { byKey[l.key] = l; });
+  return String(content).split(/(\[\[link:[a-zA-Z0-9_]+\]\])/g).map((part, i) => {
+    const m = part.match(/^\[\[link:([a-zA-Z0-9_]+)\]\]$/);
+    if (!m) return part ? <span key={i}>{part}</span> : null;
+    const entry = byKey[m[1]];
+    if (!entry) return null; // defensive — shouldn't happen, server already strips unregistered keys
+    return (
+      <button key={i} onClick={() => onLinkClick(entry)}
+        style={{
+          display:'block', marginTop:6, background:'transparent',
+          border:'1px solid var(--teal, #1a8fa0)', color:'var(--teal, #1a8fa0)',
+          borderRadius:8, padding:'5px 10px', fontSize:12, fontWeight:600,
+          cursor:'pointer', textAlign:'left',
+        }}>
+        {entry.label} →
+      </button>
+    );
+  });
+}
+
+function ChatAssistant({ navigate }) {
   // Greeting is rendered as a static first bubble — it is NOT part of the
   // conversation state, so it can never duplicate or get sent to the model.
   const GREETING = "Hi, I'm Klara 👋 Ask me anything — dental clinical questions, help with the dashboard, or drafting replies to patient reviews.";
   const [open,     setOpen]     = useState(false);
-  const [messages, setMessages] = useState([]);   // real conversation only
+  const [messages, setMessages] = useState([]);   // real conversation only — { role, content, links? }
   const [input,    setInput]    = useState('');
   const [sending,  setSending]  = useState(false);
   const scrollRef = useRef(null);
@@ -11192,12 +11220,27 @@ function ChatAssistant() {
         method:'POST',
         body: JSON.stringify({ messages: next }),
       });
-      setMessages([...next, { role:'assistant', content: d.reply }]);
+      setMessages([...next, { role:'assistant', content: d.reply, links: d.links || [] }]);
     } catch (e) {
       showToast(e.message || 'The assistant could not respond', 'error');
       setMessages(next); // keep the question; let them retry
     } finally {
       setSending(false);
+    }
+  };
+
+  const onLinkClick = (entry) => {
+    navigate?.({ page: entry.page, payload: entry.payload || null });
+    setOpen(false);
+  };
+
+  const copyMessage = async (content) => {
+    const text = content.replace(/\[\[link:[a-zA-Z0-9_]+\]\]/g, '').trim();
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Copied', 'success');
+    } catch {
+      showToast('Could not copy', 'error');
     }
   };
 
@@ -11286,16 +11329,27 @@ function ChatAssistant() {
               {GREETING}
             </div>
             {messages.map((m, i) => (
-              <div key={i} style={{
-                alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-                maxWidth:'85%',
-                background: m.role === 'user' ? TEAL : 'var(--card, #fff)',
-                color: m.role === 'user' ? '#fff' : 'var(--ink)',
-                border: m.role === 'user' ? 'none' : '1px solid var(--border)',
-                borderRadius:12, padding:'9px 12px', fontSize:13, lineHeight:1.5,
-                whiteSpace:'pre-wrap', wordBreak:'break-word',
-              }}>
-                {m.content}
+              <div key={i} style={{ alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start', maxWidth:'85%' }}>
+                <div style={{
+                  background: m.role === 'user' ? TEAL : 'var(--card, #fff)',
+                  color: m.role === 'user' ? '#fff' : 'var(--ink)',
+                  border: m.role === 'user' ? 'none' : '1px solid var(--border)',
+                  borderRadius:12, padding:'9px 12px', fontSize:13, lineHeight:1.5,
+                  whiteSpace:'pre-wrap', wordBreak:'break-word',
+                }}>
+                  {m.role === 'assistant' ? renderKlaraContent(m.content, m.links, onLinkClick) : m.content}
+                </div>
+                {m.role === 'assistant' && (
+                  <button onClick={() => copyMessage(m.content)} title="Copy"
+                    style={{
+                      marginTop:3, background:'transparent', border:'none', cursor:'pointer',
+                      color:'var(--muted)', fontSize:11, padding:'2px 4px', display:'flex',
+                      alignItems:'center', gap:3,
+                    }}>
+                    <span className="material-symbols-outlined" style={{fontSize:13}}>content_copy</span>
+                    Copy
+                  </button>
+                )}
               </div>
             ))}
             {sending && (
@@ -11509,7 +11563,7 @@ function Shell({ session, supabase, onLogout }) {
       <ToastContainer />
 
       {/* ── AI chat assistant (floating, every page) ── */}
-      <ChatAssistant />
+      <ChatAssistant navigate={navigate} />
 
       {/* ── Inactivity warning toast ── */}
       {timeoutWarning && (
