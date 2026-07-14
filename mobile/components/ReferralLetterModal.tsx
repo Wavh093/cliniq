@@ -49,6 +49,10 @@ function shortDate(iso: string): string {
   return `${d} ${MONTHS[m - 1]} ${y}`;
 }
 
+function esc(s: string): string {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 // ── HTML template ────────────────────────────────────────────────────────────
 
 function buildHtml(p: {
@@ -110,12 +114,12 @@ function buildHtml(p: {
   ${letterheadHeader({ letterhead: p.letterhead, practiceName: p.practiceName, practiceNumber: p.practiceNumber, dateText: today })}
   <div class="doctitle">Referral Letter</div>
   <div class="docref">Ref: ${refNum}</div>
-  <p class="salutation">Dear ${p.referTo ? `Dr ${p.referTo}` : 'Sir / Madam'},</p>
+  <p class="salutation">Dear ${p.referTo ? `Dr ${esc(p.referTo)}` : 'Sir / Madam'},</p>
   <div class="re">
-    <div class="rn">${p.patientName}</div>
+    <div class="rn">${esc(p.patientName)}</div>
     ${p.dateOfBirth ? `<div class="rs">DOB: ${displayDate(p.dateOfBirth)}</div>` : ''}
-    ${p.idNumber ? `<div class="rs">ID: ${p.idNumber}</div>` : ''}
-    ${(p.phone || p.email) ? `<div class="rs">${[p.phone, p.email].filter(Boolean).join(' / ')}</div>` : ''}
+    ${p.idNumber ? `<div class="rs">ID: ${esc(p.idNumber)}</div>` : ''}
+    ${(p.phone || p.email) ? `<div class="rs">${[p.phone, p.email].filter(Boolean).map(esc).join(' / ')}</div>` : ''}
   </div>
   <p class="intro">
     I am referring the above-named patient to your care for further assessment and management.
@@ -126,14 +130,14 @@ function buildHtml(p: {
   </div>
   <div class="msg">
     <div class="ml">Reason for Referral</div>
-    <div class="mt">${p.message || 'Please assess and manage as appropriate.'}</div>
+    <div class="mt">${esc(p.message || 'Please assess and manage as appropriate.')}</div>
   </div>
-  ${(p.phone || p.email) ? `<div class="contact">Patient contact: ${[p.phone, p.email].filter(Boolean).join(' / ')}</div>` : ''}
+  ${(p.phone || p.email) ? `<div class="contact">Patient contact: ${[p.phone, p.email].filter(Boolean).map(esc).join(' / ')}</div>` : ''}
   <div class="ss">
     <span class="sl">Referring Clinician</span>
     ${p.signatureSvg ? sig : ''}
     <div class="sig-line"></div>
-    <p class="cn">${p.clinicianName || '___________________________'}</p>
+    <p class="cn">${esc(p.clinicianName || '___________________________')}</p>
     ${p.doctorQualification ? `<p class="cp">${p.doctorQualification}</p>` : ''}
     ${p.practiceNumber ? `<p class="cp">Practice No: ${p.practiceNumber}</p>` : ''}
   </div>

@@ -49,6 +49,10 @@ function dayCount(from: string, to: string): number {
   return Math.max(1, Math.round((b.getTime() - a.getTime()) / 86400000) + 1);
 }
 
+function esc(s: string): string {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 // ── HTML template ────────────────────────────────────────────────────────────
 
 function buildHtml(p: {
@@ -110,9 +114,9 @@ function buildHtml(p: {
   <div class="doctitle">Medical Certificate</div>
   <div class="docref">Ref: ${refNum}</div>
   <div class="pb">
-    <div class="pname">${p.patientName}</div>
+    <div class="pname">${esc(p.patientName)}</div>
     ${p.dateOfBirth ? `<div class="sub">Date of Birth: ${displayDate(p.dateOfBirth)}</div>` : ''}
-    ${p.idNumber ? `<div class="sub">ID Number: ${p.idNumber}</div>` : ''}
+    ${p.idNumber ? `<div class="sub">ID Number: ${esc(p.idNumber)}</div>` : ''}
   </div>
   <p class="body">
     This is to certify that the above-named patient was examined at <strong>${p.practiceName}</strong> on <strong>${displayDate(p.consultDate)}</strong> and is medically unfit for work / school for the period indicated below.
@@ -124,13 +128,13 @@ function buildHtml(p: {
   </div>
   <div class="rb">
     <div class="rl">Reason / Diagnosis</div>
-    <div class="rt">${p.reason || 'Dental treatment performed.'}</div>
+    <div class="rt">${esc(p.reason || 'Dental treatment performed.')}</div>
   </div>
   <div class="ss">
     <span class="sl">Treating Clinician</span>
     ${p.signatureSvg ? sig : ''}
     <div class="sig-line"></div>
-    <p class="cn">${p.clinicianName || '___________________________'}</p>
+    <p class="cn">${esc(p.clinicianName || '___________________________')}</p>
     ${p.doctorQualification ? `<p class="cp">${p.doctorQualification}</p>` : ''}
     ${p.practiceNumber ? `<p class="cp">Practice No: ${p.practiceNumber}</p>` : ''}
   </div>
