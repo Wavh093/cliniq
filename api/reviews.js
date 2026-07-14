@@ -32,7 +32,9 @@ const { buildOpsSnapshot } = require('./_lib/opsSnapshot');
 const REVIEW_PHONE = '__review__'; // sentinel that distinguishes reviews from real contact msgs
 
 // ── AI assistant config (Google Gemini) ──────────────────────────────────────
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+// gemini-2.5-flash 404s ("no longer available to new users") as of 2026-07 —
+// env override lets the model be swapped without a redeploy if it happens again.
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
 const GEMINI_URL   = m => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
 
 const MAX_TURNS         = 12;    // keep only the most recent turns (cost control)
