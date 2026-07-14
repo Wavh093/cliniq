@@ -18,6 +18,11 @@ const ROOT = path.join(__dirname, '..');
 let idSeq = 100;
 const nid = p => `${p}-${idSeq++}`;
 
+// In-memory counter mirroring api/notify.js's ai_requests rolling-hour limit
+// (real code is DB-row-backed; this is a per-process-run approximation).
+let aiRequestCount = 0;
+const AI_LIMIT = 10;
+
 const db = {
   patients: [
     {
@@ -70,6 +75,7 @@ const db = {
   dentalNotes:   { 'pt-1': [ { id: 'note-1', tooth_fdi: 26, note: 'Composite filling 2024', appointment_id: null, created_at: '2026-06-01T08:00:00Z', appointments: null } ] },
   dentalSurfaces:{ 'pt-1': [ { tooth_fdi: 26, surface: 'occlusal', status: 'filled', notes: null, updated_at: '2026-06-01T08:00:00Z' } ] },
   dentalScans:   { 'pt-1': [] },
+  timeBlocks:    [],
 };
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -221,8 +227,38 @@ async function apiHandler(req, res, url) {
       }
     }
 
-    if (q.resource === 'branches')    return send(res, 200, { branches: [] });
-    if (q.resource === 'time_blocks') return send(res, 200, { time_blocks: [] });
+    if (q.resource === 'branches') return send(res, 200, { branches: [] });
+    if (q.resource === 'time_blocks') {
+      // Stateful in-memory CRUD mirroring api/appointments.js's time_blocks resource
+      // (response shapes match: GET {time_blocks}, POST 201 {time_block}, DELETE 200 {ok:true}).
+      if (method === 'GET') return send(res, 200, { time_blocks: db.timeBlocks });
+      if (method === 'POST') {
+        const body = await readBody(req);
+        if (!body.start_datetime) return send(res, 400, { error: 'start_datetime is required' });
+        if (!body.end_datetime)   return send(res, 400, { error: 'end_datetime is required' });
+        if (new Date(body.end_datetime) <= new Date(body.start_datetime)) {
+          return send(res, 400, { error: 'end_datetime must be after start_datetime' });
+        }
+        const block = {
+          id: nid('tb'), practice_id: 'stub-practice', staff_id: 'staff-1', created_by: 'staff-1',
+          start_datetime: body.start_datetime, end_datetime: body.end_datetime,
+          reason: body.reason?.trim() || null,
+          is_recurring: Boolean(body.is_recurring),
+          recurrence_day_of_week: body.recurrence_day_of_week != null ? Number(body.recurrence_day_of_week) : null,
+          recurrence_start_time: body.recurrence_start_time || null,
+          recurrence_end_time: body.recurrence_end_time || null,
+        };
+        db.timeBlocks.push(block);
+        return send(res, 201, { time_block: block });
+      }
+      if (method === 'DELETE') {
+        // Mirrors real behavior: delete-by-id is unconditional, always 200 {ok:true}
+        // regardless of whether a row matched (api/appointments.js:904-917).
+        db.timeBlocks = db.timeBlocks.filter(b => b.id !== q.id);
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 405, { error: 'Method not allowed' });
+    }
     if (q.resource === 'tariff_ref' || q.resource === 'icd10_ref') return send(res, 200, { codes: [] });
     if (q.needs_link === 'true') return send(res, 200, { appointments: [] });
     return send(res, 200, { appointments: [], total: 0, page: 1, limit: 20, pages: 1 });
@@ -276,7 +312,44 @@ async function apiHandler(req, res, url) {
 
   // Quiet defaults for the rest of the dashboard
   if (route === 'contact')   return send(res, 200, { submissions: [], total: 0, page: 1, limit: 20, pages: 1 });
-  if (route === 'reviews')   return send(res, 200, { reviews: [], total: 0, page: 1, limit: 20, pages: 1, avg_rating: null });
+  if (route === 'reviews') {
+    if (method === 'POST' && q.action === 'chat') {
+      const body = await readBody(req);
+      const msgs = Array.isArray(body.messages) ? body.messages : [];
+      const last = msgs.length ? String(msgs[msgs.length - 1].content || '') : '';
+
+      if (last.includes('__STUB_LINK__')) {
+        return send(res, 200, {
+          reply: 'Here you go: [[link:plans_unscheduled]]',
+          links: [{ key: 'plans_unscheduled', label: 'Unscheduled sessions', page: 'treatment_plans', payload: {} }],
+          model: 'stub',
+        });
+      }
+      if (last.includes('__STUB_DRAFT__')) {
+        return send(res, 200, {
+          reply: 'Sure, here is a draft:\n[[draft]]Hi {{name}}, this is a reminder about your appointment on {{date}} at {{time}}.[[/draft]]',
+          links: [],
+          model: 'stub',
+        });
+      }
+      if (last.includes('__STUB_ACTION__')) {
+        return send(res, 200, {
+          reply: 'I can mark that appointment as a no-show — want me to go ahead?',
+          links: [],
+          model: 'stub',
+          proposed_action: {
+            nonce: 'stub-nonce-1',
+            type: 'propose_mark_no_show',
+            params: { appointment_id: 'appt-stub-1' },
+            summary: 'Mark the 09:00 appointment as no-show',
+            expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+          },
+        });
+      }
+      return send(res, 200, { reply: 'Stub reply.', links: [], model: 'stub' });
+    }
+    return send(res, 200, { reviews: [], total: 0, page: 1, limit: 20, pages: 1, avg_rating: null });
+  }
   if (route === 'inventory') return send(res, 200, { items: [] });
   if (route === 'analytics') return send(res, 200, { monthly_bookings: [], revenue: [], revenue_collected: [], payment_methods: {}, demographics: [], inventory_variance: [], low_stock: [], logs: [], rows: [] });
   if (route === 'revenue') {
@@ -296,7 +369,28 @@ async function apiHandler(req, res, url) {
     return send(res, 200, { appointments: [], plan_sessions: [], summary: { total_appointments: 0, estimated_revenue: 0, amount_collected: 0, amount_outstanding: 0, inventory_cost: 0, net_revenue: 0 } });
   }
   if (route === 'bookings')  return send(res, 200, { slots: [] });
-  if (route === 'notify')    return send(res, 200, { success: true, used: 0, limit: 10, remaining: 10 });
+  if (route === 'notify') {
+    if (q.action === 'ai-ask') {
+      if (method === 'GET') {
+        return send(res, 200, { used: aiRequestCount, limit: AI_LIMIT, remaining: Math.max(0, AI_LIMIT - aiRequestCount) });
+      }
+      if (method === 'POST') {
+        const remainingBefore = Math.max(0, AI_LIMIT - aiRequestCount);
+        if (remainingBefore <= 0) {
+          return send(res, 429, {
+            error: `Rate limit reached: ${AI_LIMIT} AI requests per hour. Please try again later.`,
+            used: aiRequestCount, limit: AI_LIMIT, remaining: 0,
+          });
+        }
+        aiRequestCount++;
+        return send(res, 200, {
+          answer: 'Stub answer.',
+          used: aiRequestCount, limit: AI_LIMIT, remaining: Math.max(0, AI_LIMIT - aiRequestCount),
+        });
+      }
+    }
+    return send(res, 200, { success: true, used: 0, limit: 10, remaining: 10 });
+  }
 
   return send(res, 200, {});
 }
