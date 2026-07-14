@@ -276,4 +276,4 @@ async function buildOpsSnapshot(db) {
   return 'CLINIC STATS (the only clinic-specific data you may use):\n' + parts.join('\n');
 }
 
-module.exports = { buildOpsSnapshot };
+module.exports = { buildOpsSnapshot, practiceNow, practiceToday, revenueForRange };

@@ -27,7 +27,7 @@
  */
 const { adminClient, cors, parseBody, PRACTICE_ID, requireStaff } = require('./_lib/supabase');
 const { rateLimit } = require('./_lib/rateLimit');
-const { buildOpsSnapshot } = require('./_lib/opsSnapshot');
+const { practiceNow, practiceToday, revenueForRange } = require('./_lib/opsSnapshot');
 
 const REVIEW_PHONE = '__review__'; // sentinel that distinguishes reviews from real contact msgs
 
@@ -45,24 +45,323 @@ const SYSTEM_PROMPT = [
   'inside their practice-management dashboard. Answer clearly and concisely in English; keep',
   'replies short and to the point.',
   '',
-  'You can help with two things:',
-  '1. Quick operational stats about the clinic — use ONLY the "CLINIC STATS" block provided',
-  '   below in this prompt. It covers appointments (today, this week, this month, next 7/30',
-  '   days, plus daily counts), patient counts, revenue (this week / this month), low-stock',
-  '   inventory, and a review summary. For a custom date range, you MAY add up the daily',
-  '   appointment counts that fall inside the range, as long as every day you need is listed.',
-  '   Never invent numbers. If a figure is not in that block, or the requested dates fall',
-  '   outside the listed window (for example reschedules, or a range with no data), say so',
-  '   rather than guessing.',
-  '2. General or external information — you have a Google Search tool; use it for things like',
-  '   clinical guidelines, product info, or anything not specific to this clinic.',
+  'You answer operational questions about the clinic using the tools available to you —',
+  'appointment stats, no-show stats, revenue, low-stock inventory, review summary, and',
+  'unscheduled treatment-plan sessions. Call a tool whenever you need a number; never invent',
+  'one. If a tool returns an error or a range you cannot cover, say so rather than guessing.',
+  'You do not have a general web-search tool right now — for clinical or external questions',
+  'outside the clinic\'s own data, say you cannot look that up and suggest the staff member',
+  'search directly.',
+  '',
+  'When a tool result includes a "link_key" field, you may put the token `[[link:<key>]]`',
+  'on its own line at the end of your reply to offer a link into the dashboard. Never invent',
+  'a link_key — only use one exactly as returned by a tool. Never output any other link',
+  'format.',
   '',
   'STRICT PRIVACY RULE: never reveal, guess, or look up any individual patient\'s name, phone,',
-  'email, ID number, address, medical history, or payment details. You are only ever given',
-  'aggregate counts — no patient records — so you cannot do this. If asked about a specific',
-  'person, or to list/export/identify individual patients, politely decline and tell the staff',
-  'member to open the Patients page in the dashboard.',
+  'email, ID number, address, medical history, or payment details. Every tool you have only',
+  'ever returns aggregate counts and totals — never patient records — so you cannot do this.',
+  'If asked about a specific person, or to list/export/identify individual patients, politely',
+  'decline and tell the staff member to open the Patients page in the dashboard instead —',
+  'never their name.',
 ].join('\n');
+
+// ── "Link not names" registry — the ONLY navigation targets Klara may ever
+// reference. Keys must match the page ids used by admin.html's Shell page
+// switch (admin.html ~11489-11500). Anything not in this table is stripped
+// from a reply before it ever reaches the client — see handleChat below.
+const LINK_REGISTRY = {
+  appointments_today:  { page: 'appointments',    payload: {}, label: "Today's appointments" },
+  plans_unscheduled:   { page: 'treatment_plans', payload: {}, label: 'Unscheduled sessions' },
+  inventory_low_stock: { page: 'inventory',       payload: {}, label: 'Low stock' },
+  messages_unread:     { page: 'messages',        payload: {}, label: 'Unread messages' },
+  patients_page:       { page: 'patients',        payload: {}, label: 'Patients' },
+  billing_page:        { page: 'revenue',         payload: {}, label: 'Revenue' },
+};
+
+// ── Klara tools — Gemini functionDeclarations. Every executor below queries
+// counts/sums only; none may select a name/email/phone/ID/DOB column. This
+// is the load-bearing privacy boundary for the whole tool-calling loop.
+const KLARA_TOOLS = [
+  {
+    name: 'get_appointment_stats',
+    description: 'Appointment counts for a date range, optionally broken down by day or by status.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        range: { type: 'STRING', enum: ['today', 'week', 'month', 'next7', 'next30'], description: 'Which date range to count.' },
+        group_by: { type: 'STRING', enum: ['day', 'status'], description: 'Optional breakdown.' },
+      },
+      required: ['range'],
+    },
+  },
+  {
+    name: 'get_no_show_stats',
+    description: 'No-show counts for a date range, optionally broken down by day of week.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        range: { type: 'STRING', enum: ['today', 'week', 'month', 'next7', 'next30'], description: 'Which date range to count.' },
+        group_by: { type: 'STRING', enum: ['weekday'], description: 'Optional breakdown by weekday name.' },
+      },
+      required: ['range'],
+    },
+  },
+  {
+    name: 'get_revenue',
+    description: 'Revenue totals (estimated, collected, outstanding) in ZAR for a date range, optionally broken down by month or by service.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        range: { type: 'STRING', enum: ['month', 'last_month', 'quarter', 'last_quarter', 'year'], description: 'Which period to total.' },
+        group_by: { type: 'STRING', enum: ['month', 'service'], description: 'Optional breakdown.' },
+      },
+      required: ['range'],
+    },
+  },
+  {
+    name: 'get_low_stock',
+    description: 'Inventory items at or below their reorder level, with quantities. Product names only, no patient data.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'get_review_summary',
+    description: 'Patient review rating summary and up to 8 recent anonymous review comments (never attributed to a named person).',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'get_unscheduled_sessions_count',
+    description: 'Count of active treatment-plan sessions that have no session_date set yet (i.e. not yet booked).',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+];
+
+/** Appointment/no-show date-range resolver → { start, end } (YYYY-MM-DD, inclusive), or null for an unknown range. */
+function resolveApptRange(range) {
+  const today = practiceToday();
+  const now = practiceNow();
+  if (range === 'today') return { start: today, end: today };
+  if (range === 'week') {
+    const dow = now.getUTCDay();
+    const monday = new Date(now); monday.setUTCDate(now.getUTCDate() + (dow === 0 ? -6 : 1 - dow));
+    const sunday = new Date(monday); sunday.setUTCDate(monday.getUTCDate() + 6);
+    return { start: monday.toISOString().slice(0, 10), end: sunday.toISOString().slice(0, 10) };
+  }
+  if (range === 'month') {
+    const y = now.getUTCFullYear(), mo = now.getUTCMonth();
+    return {
+      start: new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 10),
+      end:   new Date(Date.UTC(y, mo + 1, 0)).toISOString().slice(0, 10),
+    };
+  }
+  if (range === 'next7') {
+    const e = new Date(now); e.setUTCDate(now.getUTCDate() + 7);
+    return { start: today, end: e.toISOString().slice(0, 10) };
+  }
+  if (range === 'next30') {
+    const e = new Date(now); e.setUTCDate(now.getUTCDate() + 30);
+    return { start: today, end: e.toISOString().slice(0, 10) };
+  }
+  return null;
+}
+
+/** Revenue date-range resolver → { start, end, months: [[year, monthIndex], ...] }, or null for an unknown range. */
+function resolveRevenueRange(range) {
+  const now = practiceNow();
+  const y = now.getUTCFullYear(), mo = now.getUTCMonth();
+  const monthBounds = (yr, m) => ({
+    start: new Date(Date.UTC(yr, m, 1)).toISOString().slice(0, 10),
+    end:   new Date(Date.UTC(yr, m + 1, 0)).toISOString().slice(0, 10),
+  });
+  if (range === 'month') return { ...monthBounds(y, mo), months: [[y, mo]] };
+  if (range === 'last_month') {
+    const lm = mo === 0 ? 11 : mo - 1, ly = mo === 0 ? y - 1 : y;
+    return { ...monthBounds(ly, lm), months: [[ly, lm]] };
+  }
+  if (range === 'quarter') {
+    const qStart = Math.floor(mo / 3) * 3;
+    const months = [0, 1, 2].map(i => [y, qStart + i]);
+    return { start: monthBounds(y, qStart).start, end: monthBounds(y, qStart + 2).end, months };
+  }
+  if (range === 'last_quarter') {
+    const thisQStart = Math.floor(mo / 3) * 3;
+    const months = [-3, -2, -1].map(offset => {
+      const idx = thisQStart + offset;
+      const yr = y + Math.floor(idx / 12);
+      const m  = ((idx % 12) + 12) % 12;
+      return [yr, m];
+    });
+    return { start: monthBounds(months[0][0], months[0][1]).start, end: monthBounds(months[2][0], months[2][1]).end, months };
+  }
+  if (range === 'year') {
+    return { start: `${y}-01-01`, end: `${y}-12-31`, months: Array.from({ length: 12 }, (_, i) => [y, i]) };
+  }
+  return null;
+}
+
+const round2 = n => Math.round(n * 100) / 100;
+
+async function toolGetAppointmentStats(db, { range, group_by }) {
+  const bounds = resolveApptRange(range);
+  if (!bounds) return { error: `Unknown range "${range}". Valid: today, week, month, next7, next30.` };
+  const { data } = await db
+    .from('appointments')
+    .select('appointment_date, status')
+    .eq('practice_id', PRACTICE_ID)
+    .is('deleted_at', null)
+    .gte('appointment_date', bounds.start)
+    .lte('appointment_date', bounds.end)
+    .limit(10000);
+  const rows = data || [];
+  const counts = { pending: 0, confirmed: 0, completed: 0, cancelled: 0, no_show: 0 };
+  for (const a of rows) if (a.status in counts) counts[a.status]++;
+  const result = { range, start: bounds.start, end: bounds.end, booked: counts.pending + counts.confirmed + counts.completed, ...counts };
+  if (group_by === 'day') {
+    const byDay = {};
+    for (const a of rows) {
+      if (!['pending', 'confirmed', 'completed'].includes(a.status)) continue;
+      byDay[a.appointment_date] = (byDay[a.appointment_date] || 0) + 1;
+    }
+    result.by_day = byDay;
+  } else if (group_by === 'status') {
+    result.by_status = counts;
+  }
+  if (range === 'today' && result.booked > 0) result.link_key = 'appointments_today';
+  return result;
+}
+
+async function toolGetNoShowStats(db, { range, group_by }) {
+  const bounds = resolveApptRange(range);
+  if (!bounds) return { error: `Unknown range "${range}". Valid: today, week, month, next7, next30.` };
+  const { data } = await db
+    .from('appointments')
+    .select('appointment_date, status')
+    .eq('practice_id', PRACTICE_ID)
+    .eq('status', 'no_show')
+    .is('deleted_at', null)
+    .gte('appointment_date', bounds.start)
+    .lte('appointment_date', bounds.end)
+    .limit(10000);
+  const rows = data || [];
+  const result = { range, start: bounds.start, end: bounds.end, total_no_shows: rows.length };
+  if (group_by === 'weekday') {
+    const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const byWeekday = {};
+    for (const a of rows) {
+      const wd = WD[new Date(a.appointment_date + 'T00:00:00Z').getUTCDay()];
+      byWeekday[wd] = (byWeekday[wd] || 0) + 1;
+    }
+    result.by_weekday = byWeekday;
+  }
+  return result;
+}
+
+async function toolGetRevenue(db, { range, group_by }) {
+  const bounds = resolveRevenueRange(range);
+  if (!bounds) return { error: `Unknown range "${range}". Valid: month, last_month, quarter, last_quarter, year.` };
+
+  if (group_by === 'month') {
+    const by_month = [];
+    for (const [yr, m] of bounds.months) {
+      const mb = { start: new Date(Date.UTC(yr, m, 1)).toISOString().slice(0, 10), end: new Date(Date.UTC(yr, m + 1, 0)).toISOString().slice(0, 10) };
+      const totals = await revenueForRange(db, mb.start, mb.end);
+      by_month.push({ month: mb.start.slice(0, 7), ...totals });
+    }
+    return { range, start: bounds.start, end: bounds.end, by_month };
+  }
+
+  if (group_by === 'service') {
+    const { data: appts } = await db
+      .from('appointments')
+      .select('amount_paid, ma_amount_received, patient_portion, services(name, price_from)')
+      .eq('practice_id', PRACTICE_ID)
+      .not('status', 'in', '("cancelled","no_show")')
+      .is('deleted_at', null)
+      .gte('appointment_date', bounds.start)
+      .lte('appointment_date', bounds.end)
+      .limit(5000);
+    const byService = {};
+    for (const a of (appts || [])) {
+      const name = a.services?.name || 'Unknown service';
+      const collected = (a.ma_amount_received != null || a.patient_portion != null)
+        ? (Number(a.ma_amount_received || 0) + Number(a.patient_portion || 0))
+        : Number(a.amount_paid || 0);
+      const bucket = byService[name] || (byService[name] = { estimated: 0, collected: 0 });
+      bucket.estimated += Number(a.services?.price_from || 0);
+      bucket.collected += collected;
+    }
+    const by_service = Object.entries(byService).map(([service, v]) => ({
+      service, estimated: round2(v.estimated), collected: round2(v.collected), outstanding: round2(v.estimated - v.collected),
+    }));
+    return {
+      range, start: bounds.start, end: bounds.end, by_service,
+      note: 'Treatment-plan session revenue is not split by service here — use get_revenue without group_by for the full total including sessions.',
+    };
+  }
+
+  const totals = await revenueForRange(db, bounds.start, bounds.end);
+  return { range, start: bounds.start, end: bounds.end, ...totals };
+}
+
+async function toolGetLowStock(db) {
+  const { data: items } = await db
+    .from('inventory_items')
+    .select('name, current_qty, unit, reorder_threshold')
+    .eq('practice_id', PRACTICE_ID)
+    .eq('active', true)
+    .is('deleted_at', null)
+    .not('reorder_threshold', 'is', null)
+    .limit(2000);
+  const low = (items || []).filter(i => Number(i.current_qty) <= Number(i.reorder_threshold));
+  return {
+    count: low.length,
+    items: low.slice(0, 20).map(i => ({ name: i.name, current_qty: Number(i.current_qty), unit: i.unit || null, reorder_threshold: Number(i.reorder_threshold) })),
+    ...(low.length ? { link_key: 'inventory_low_stock' } : {}),
+  };
+}
+
+async function toolGetReviewSummary(db) {
+  const { data: revs } = await db
+    .from('contact_submissions')
+    .select('message, created_at')
+    .eq('practice_id', PRACTICE_ID)
+    .eq('phone', REVIEW_PHONE)
+    .order('created_at', { ascending: false })
+    .limit(30);
+  const parsed = (revs || []).map(r => {
+    let p = {}; try { p = JSON.parse(r.message); } catch {}
+    return { rating: Number(p.rating) || 0, text: (p.text || '').replace(/\s+/g, ' ').trim(), date: r.created_at ? new Date(r.created_at).toISOString().slice(0, 10) : '?' };
+  });
+  const rated = parsed.filter(r => r.rating > 0);
+  return {
+    total: parsed.length,
+    average_rating: rated.length ? Number((rated.reduce((s, r) => s + r.rating, 0) / rated.length).toFixed(1)) : null,
+    good_4_5: rated.filter(r => r.rating >= 4).length,
+    neutral_3: rated.filter(r => r.rating === 3).length,
+    bad_1_2: rated.filter(r => r.rating <= 2).length,
+    // Anonymous by construction — no name/email field is ever selected above.
+    recent_comments: parsed.filter(r => r.text).slice(0, 8).map(r => ({ date: r.date, rating: r.rating || null, text: r.text.slice(0, 240) })),
+  };
+}
+
+async function toolGetUnscheduledSessionsCount(db) {
+  const { count } = await db
+    .from('treatment_plan_sessions')
+    .select('id, treatment_plans!inner(practice_id, status)', { count: 'exact', head: true })
+    .eq('treatment_plans.practice_id', PRACTICE_ID)
+    .eq('treatment_plans.status', 'active')
+    .is('session_date', null);
+  return { count: count || 0, ...((count || 0) > 0 ? { link_key: 'plans_unscheduled' } : {}) };
+}
+
+const TOOL_EXECUTORS = {
+  get_appointment_stats:        toolGetAppointmentStats,
+  get_no_show_stats:            toolGetNoShowStats,
+  get_revenue:                  toolGetRevenue,
+  get_low_stock:                toolGetLowStock,
+  get_review_summary:           toolGetReviewSummary,
+  get_unscheduled_sessions_count: toolGetUnscheduledSessionsCount,
+};
 
 /** Staff-only operational assistant (Gemini). Auth + rate limit handled by the caller. */
 async function handleChat(req, res, db) {
@@ -81,6 +380,9 @@ async function handleChat(req, res, db) {
   }
 
   // Sanitise + trim conversation history, mapped to Gemini's `contents` format.
+  // This is the seed for the tool-calling loop below — functionCall/functionResponse
+  // turns are appended to it server-side as the loop runs, per request only (the
+  // full history still round-trips from the client on every call, same as before).
   const contents = rawMessages
     .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
     .slice(-MAX_TURNS)
@@ -93,52 +395,82 @@ async function handleChat(req, res, db) {
     return res.status(400).json({ error: 'No valid messages provided' });
   }
 
-  // System instruction = guardrails + aggregate clinic stats (counts only, no PII).
-  let systemText = SYSTEM_PROMPT;
-  try {
-    const ops = await buildOpsSnapshot(db);
-    if (ops) systemText += '\n\n' + ops;
-  } catch (e) {
-    console.error('[chat] ops snapshot failed', e); // non-fatal — answer without stats
-  }
+  const MAX_TOOL_ITERATIONS = 3;
+  let reply = '';
+  let lastData = null;
 
   try {
-    const resp = await fetch(`${GEMINI_URL(GEMINI_MODEL)}?key=${encodeURIComponent(apiKey)}`, {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemText }] },
-        contents,
-        tools: [{ google_search: {} }],          // web-search grounding
-        generationConfig: { temperature: 0.3, maxOutputTokens: 800 },
-      }),
-    });
+    for (let i = 0; i < MAX_TOOL_ITERATIONS; i++) {
+      const resp = await fetch(`${GEMINI_URL(GEMINI_MODEL)}?key=${encodeURIComponent(apiKey)}`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents,
+          tools: [{ functionDeclarations: KLARA_TOOLS }],
+          generationConfig: { temperature: 0.3, maxOutputTokens: 800 },
+        }),
+      });
 
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      console.error(`[chat] Gemini ${resp.status} ${errText.slice(0, 400)}`);
-      return res.status(503).json({ error: 'The AI assistant is busy right now. Please try again in a moment.' });
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        console.error(`[chat] Gemini ${resp.status} ${errText.slice(0, 400)}`);
+        return res.status(503).json({ error: 'The AI assistant is busy right now. Please try again in a moment.' });
+      }
+
+      lastData = await resp.json();
+      const cand = lastData?.candidates?.[0];
+      const parts = cand?.content?.parts || [];
+      const functionCallPart = parts.find(p => p.functionCall);
+
+      if (!functionCallPart) {
+        reply = parts.map(p => p.text).filter(Boolean).join('').trim();
+        break;
+      }
+
+      // Echo the model's own turn back before the function response, exactly
+      // as returned (preserves fields like thoughtSignature/id we don't need
+      // to understand — verified live against the real API during Phase 1).
+      contents.push({ role: 'model', parts });
+
+      const { name, args } = functionCallPart.functionCall;
+      const executor = TOOL_EXECUTORS[name];
+      let toolResult;
+      if (!executor) {
+        toolResult = { error: `Unknown tool "${name}".` };
+      } else {
+        try {
+          toolResult = await executor(db, args || {});
+        } catch (e) {
+          console.error(`[chat] tool ${name} failed`, e);
+          toolResult = { error: 'Tool execution failed.' };
+        }
+      }
+
+      contents.push({ role: 'function', parts: [{ functionResponse: { name, response: toolResult } }] });
     }
-
-    const data = await resp.json();
-    const cand = data?.candidates?.[0];
-    let reply = (cand?.content?.parts || []).map(p => p.text).filter(Boolean).join('').trim();
-
-    if (!reply) {
-      console.error('[chat] empty Gemini reply', JSON.stringify(data).slice(0, 400));
-      return res.status(503).json({ error: 'The AI assistant could not respond. Please try again.' });
-    }
-
-    // When the answer was grounded via Google Search, surface the sources.
-    const chunks = cand?.groundingMetadata?.groundingChunks || [];
-    const urls   = [...new Set(chunks.map(c => c?.web?.uri).filter(Boolean))].slice(0, 3);
-    if (urls.length) reply += '\n\nSources:\n' + urls.map(u => `• ${u}`).join('\n');
-
-    return res.status(200).json({ reply, model: GEMINI_MODEL });
   } catch (e) {
     console.error('[chat] Gemini request failed', e);
     return res.status(503).json({ error: 'The AI assistant is busy right now. Please try again in a moment.' });
   }
+
+  if (!reply) {
+    console.error('[chat] no text reply after tool loop', JSON.stringify(lastData).slice(0, 400));
+    return res.status(503).json({ error: 'The AI assistant could not respond. Please try again.' });
+  }
+
+  // "Link not names" — strip any [[link:key]] token whose key isn't in
+  // LINK_REGISTRY; valid tokens stay in the text (the client renders them
+  // inline as buttons) and are also surfaced in `links` for that renderer.
+  const links = [];
+  reply = reply.replace(/\[\[link:([a-zA-Z0-9_]+)\]\]/g, (token, key) => {
+    const entry = LINK_REGISTRY[key];
+    if (!entry) return '';
+    links.push({ key, label: entry.label, page: entry.page, payload: entry.payload });
+    return token;
+  }).trim();
+
+  return res.status(200).json({ reply, links, model: GEMINI_MODEL });
 }
 
 module.exports = async function handler(req, res) {

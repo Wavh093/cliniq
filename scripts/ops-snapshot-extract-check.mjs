@@ -27,12 +27,15 @@ check('api/reviews.js requires ./_lib/opsSnapshot', /require\(['"]\.\/_lib\/opsS
 check('api/reviews.js no longer defines buildOpsSnapshot locally', !/async function buildOpsSnapshot/.test(reviewsSrc));
 check('api/reviews.js no longer defines practiceNow locally', !/function practiceNow/.test(reviewsSrc));
 check('api/reviews.js no longer defines revenueForRange locally', !/async function revenueForRange/.test(reviewsSrc));
-check('api/reviews.js still calls buildOpsSnapshot(db)', /buildOpsSnapshot\(db\)/.test(reviewsSrc));
+// As of Phase 1, api/reviews.js's handleChat no longer calls buildOpsSnapshot
+// directly — it was replaced by on-demand tool-calling (KLARA_TOOLS), which is
+// the whole point of that phase. buildOpsSnapshot itself is kept (and still
+// exported) for reuse by later phases (e.g. the mobile compact snapshot).
 
 const snapshotPath = path.join(ROOT, 'api', '_lib', 'opsSnapshot.js');
 check('api/_lib/opsSnapshot.js exists', fs.existsSync(snapshotPath));
 const snapshotSrc = fs.readFileSync(snapshotPath, 'utf8');
-check('opsSnapshot.js exports buildOpsSnapshot', /module\.exports\s*=\s*\{\s*buildOpsSnapshot\s*\}/.test(snapshotSrc));
+check('opsSnapshot.js exports buildOpsSnapshot', /module\.exports\s*=\s*\{[^}]*\bbuildOpsSnapshot\b/.test(snapshotSrc));
 
 console.log('\n=== Behavioral check (mocked DB fixture) ===');
 // Set required env before requiring anything that touches api/_lib/supabase.js.
