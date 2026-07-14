@@ -41,7 +41,9 @@ function safeEqual(a, b) {
 
 // ── AI clinical assistant config (was api/ai-ask.js) ─────────────────
 const AI_RATE_LIMIT = 10;                          // requests per rolling hour
-const AI_MODEL      = 'claude-3-5-haiku-20241022'; // cheapest capable Claude model
+// claude-3-5-haiku-20241022 was retired 2026-02-19 (404s) — env override lets
+// the model be swapped without a redeploy if it happens again.
+const AI_MODEL      = process.env.AI_ASK_MODEL || 'claude-haiku-4-5';
 const AI_MAX_TOKENS = 600;                          // keep answers concise → cheaper
 
 const AI_SYSTEM_PROMPT = `
