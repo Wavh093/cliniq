@@ -261,6 +261,20 @@ async function apiHandler(req, res, url) {
     }
     if (q.resource === 'tariff_ref' || q.resource === 'icd10_ref') return send(res, 200, { codes: [] });
     if (q.needs_link === 'true') return send(res, 200, { appointments: [] });
+    // Opt-in seed for a date-scoped GET (Overview's "today" fetch) — off by
+    // default so every other test's "0 appointments today" expectation is
+    // unchanged. Set SEED_TODAY_APPTS=1 to exercise the populated case
+    // (used by scripts/morning-briefing-test.mjs).
+    if (q.date && process.env.SEED_TODAY_APPTS === '1') {
+      return send(res, 200, {
+        appointments: [
+          { id: 'appt-b1', appointment_date: q.date, appointment_time: '08:30:00', duration_minutes: 30, status: 'confirmed' },
+          { id: 'appt-b2', appointment_date: q.date, appointment_time: '11:30:00', duration_minutes: 30, status: 'pending' },
+          { id: 'appt-b3', appointment_date: q.date, appointment_time: '14:00:00', duration_minutes: 45, status: 'completed' },
+        ],
+        total: 3, page: 1, limit: 20, pages: 1,
+      });
+    }
     return send(res, 200, { appointments: [], total: 0, page: 1, limit: 20, pages: 1 });
   }
 
