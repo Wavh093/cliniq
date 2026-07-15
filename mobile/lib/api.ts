@@ -466,7 +466,7 @@ export async function getPractice(): Promise<PracticeConfig | null> {
 }
 
 export async function saveDocument(payload: {
-  type: 'sick_note' | 'referral_letter' | 'prescription';
+  type: 'sick_note' | 'referral_letter' | 'prescription' | 'patient_education';
   appointment_id: string;
   patient_id?: string;
   title: string;

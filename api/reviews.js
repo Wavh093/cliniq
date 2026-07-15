@@ -46,9 +46,10 @@ const SYSTEM_PROMPT = [
   'replies short and to the point.',
   '',
   'You answer operational questions about the clinic using the tools available to you —',
-  'appointment stats, no-show stats, revenue, low-stock inventory, review summary, and',
-  'unscheduled treatment-plan sessions. Call a tool whenever you need a number; never invent',
-  'one. If a tool returns an error or a range you cannot cover, say so rather than guessing.',
+  'appointment stats, no-show stats, revenue, low-stock inventory, review summary,',
+  'unscheduled treatment-plan sessions, and an inbox summary. Call a tool whenever you need a',
+  'number; never invent one. If a tool returns an error or a range you cannot cover, say so',
+  'rather than guessing.',
   'You do not have a general web-search tool right now — for clinical or external questions',
   'outside the clinic\'s own data, say you cannot look that up and suggest the staff member',
   'search directly.',
@@ -57,6 +58,19 @@ const SYSTEM_PROMPT = [
   'on its own line at the end of your reply to offer a link into the dashboard. Never invent',
   'a link_key — only use one exactly as returned by a tool. Never output any other link',
   'format.',
+  '',
+  'DRAFTING MESSAGES: staff may ask you to draft a WhatsApp message or a short patient-education',
+  'handout — e.g. a recall nudge, post-op instructions, a reschedule request, or care',
+  'instructions. You can write these in English, Afrikaans, isiZulu, or isiXhosa — ask which',
+  'language if it is not clear. Keep the tone warm and brief, matching a text message, unless',
+  'the staff member asks for a longer handout. Wrap the finished draft in `[[draft]]` and',
+  '`[[/draft]]` on their own lines — nothing outside those markers is treated as the draft. If',
+  'the draft is a patient-education handout meant to be saved to a patient\'s record rather than',
+  'sent as a chat message, use `[[draft:handout]]` and `[[/draft]]` instead.',
+  'CRITICAL: never put a real patient\'s name, phone number, or any other identifying detail into',
+  'a draft, even if the staff member typed one into the chat. Always use the placeholders',
+  '`{{name}}`, `{{date}}`, and `{{time}}` instead — the staff member (or the Save-as-handout',
+  'flow) fills these in before it is sent or saved.',
   '',
   'STRICT PRIVACY RULE: never reveal, guess, or look up any individual patient\'s name, phone,',
   'email, ID number, address, medical history, or payment details. Every tool you have only',
@@ -132,6 +146,11 @@ const KLARA_TOOLS = [
   {
     name: 'get_unscheduled_sessions_count',
     description: 'Count of active treatment-plan sessions that have no session_date set yet (i.e. not yet booked).',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'get_inbox_summary',
+    description: 'Counts of Messages-inbox submissions by status and topic, plus how many days old the oldest unread one is. Never includes message bodies, names, emails or phone numbers.',
     parameters: { type: 'OBJECT', properties: {} },
   },
 ];
@@ -354,6 +373,41 @@ async function toolGetUnscheduledSessionsCount(db) {
   return { count: count || 0, ...((count || 0) > 0 ? { link_key: 'plans_unscheduled' } : {}) };
 }
 
+// Inbox message bodies come from an unauthenticated public form — the only
+// data class in Klara's toolset where identifying prose could reach the
+// model. This tool selects status/topic/created_at ONLY, never message,
+// name, email or phone — mirrors the exact review-row exclusion filter used
+// by the real inbox list (api/contact.js GET, ~line 43-44) so counts stay
+// consistent with what staff see on the Messages page.
+async function toolGetInboxSummary(db) {
+  const { data } = await db
+    .from('contact_submissions')
+    .select('status, topic, created_at')
+    .eq('practice_id', PRACTICE_ID)
+    .neq('topic', 'review')
+    .or(`phone.is.null,phone.neq.${REVIEW_PHONE}`)
+    .limit(5000);
+  const rows = data || [];
+  const by_status = {};
+  const by_topic = {};
+  let oldestUnreadAt = null;
+  for (const r of rows) {
+    by_status[r.status] = (by_status[r.status] || 0) + 1;
+    by_topic[r.topic] = (by_topic[r.topic] || 0) + 1;
+    if (r.status === 'new' && (!oldestUnreadAt || r.created_at < oldestUnreadAt)) oldestUnreadAt = r.created_at;
+  }
+  const oldest_unread_days = oldestUnreadAt
+    ? Math.max(0, Math.floor((practiceNow().getTime() - new Date(oldestUnreadAt).getTime()) / 86400000))
+    : null;
+  return {
+    total: rows.length,
+    by_status,
+    by_topic,
+    oldest_unread_days,
+    ...((by_status.new || 0) > 0 ? { link_key: 'messages_unread' } : {}),
+  };
+}
+
 const TOOL_EXECUTORS = {
   get_appointment_stats:        toolGetAppointmentStats,
   get_no_show_stats:            toolGetNoShowStats,
@@ -361,6 +415,7 @@ const TOOL_EXECUTORS = {
   get_low_stock:                toolGetLowStock,
   get_review_summary:           toolGetReviewSummary,
   get_unscheduled_sessions_count: toolGetUnscheduledSessionsCount,
+  get_inbox_summary:            toolGetInboxSummary,
 };
 
 /** Staff-only operational assistant (Gemini). Auth + rate limit handled by the caller. */

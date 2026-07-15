@@ -76,6 +76,7 @@ const db = {
   dentalSurfaces:{ 'pt-1': [ { tooth_fdi: 26, surface: 'occlusal', status: 'filled', notes: null, updated_at: '2026-06-01T08:00:00Z' } ] },
   dentalScans:   { 'pt-1': [] },
   timeBlocks:    [],
+  documents:     [],
 };
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -321,6 +322,36 @@ async function apiHandler(req, res, url) {
         return send(res, 200, { surface: s });
       }
     }
+    // Plain patient_documents (sick_note / referral_letter / prescription / patient_education)
+    if (!q.resource) {
+      if (method === 'GET') {
+        if (q.id) {
+          const doc = db.documents.find(d => d.id === q.id);
+          if (!doc) return send(res, 404, { error: 'Document not found' });
+          return send(res, 200, { document: doc });
+        }
+        const list = db.documents.filter(d =>
+          (q.appointment_id && d.appointment_id === q.appointment_id) ||
+          (q.patient_id && d.patient_id === q.patient_id));
+        return send(res, 200, { documents: list });
+      }
+      if (method === 'POST') {
+        const body = await readBody(req);
+        if (!['sick_note', 'referral_letter', 'prescription', 'patient_education'].includes(body.type)) {
+          return send(res, 400, { error: 'invalid type' });
+        }
+        if (!body.title?.trim() || !body.html_content?.trim()) {
+          return send(res, 400, { error: 'title and html_content are required' });
+        }
+        const doc = {
+          id: nid('doc'), type: body.type, title: body.title.trim(), html_content: body.html_content.trim(),
+          appointment_id: body.appointment_id || null, patient_id: body.patient_id || null,
+          created_by: 'user-1', created_at: new Date().toISOString(),
+        };
+        db.documents.push(doc);
+        return send(res, 201, { id: doc.id });
+      }
+    }
     return send(res, 200, { documents: [] });
   }
 
@@ -342,6 +373,13 @@ async function apiHandler(req, res, url) {
       if (last.includes('__STUB_DRAFT__')) {
         return send(res, 200, {
           reply: 'Sure, here is a draft:\n[[draft]]Hi {{name}}, this is a reminder about your appointment on {{date}} at {{time}}.[[/draft]]',
+          links: [],
+          model: 'stub',
+        });
+      }
+      if (last.includes('__STUB_DRAFT_HANDOUT__')) {
+        return send(res, 200, {
+          reply: 'Here is a handout draft:\n[[draft:handout]]Hi {{name}}, please follow these post-extraction care steps for the next 48 hours: avoid hot drinks, rinse gently with salt water, and take painkillers as directed. See you on {{date}}.[[/draft]]',
           links: [],
           model: 'stub',
         });
